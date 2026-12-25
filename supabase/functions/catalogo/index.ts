@@ -128,7 +128,7 @@ function chaveCache(params, hojeISO) {
   const base = params.tipo === "lancamentos"
     ? Object.assign({}, params, { dia: hojeISO })
     : params;
-  return "catalogo:v5:" + JSON.stringify(base);
+  return "catalogo:v6:" + JSON.stringify(base);
 }
 
 /* ---------- TMDB -> modelo do app ---------- */
@@ -182,7 +182,27 @@ function imagem(caminho, tamanho) {
      - sem original ou nomes iguais: o nome que houver.
    O outro nome vai em titulo/tituloOriginal e aparece
    pequeno no detalhe. Mesma regra em app/assets/logica.js. */
-const SERIES_CONHECIDAS_EM_PORTUGUES = { "wednesday": true };
+const SERIES_CONHECIDAS_EM_PORTUGUES = {
+  "wednesday": true, "everybody hates chris": true,
+  "everybody still hates chris": true,
+  "the fresh prince of bel air": true, "my wife and kids": true,
+  "full house": true, "the simpsons": true,
+  "spongebob squarepants": true, "woody woodpecker": true,
+  "the new woody woodpecker show": true, "the x-files": true,
+  "buffy the vampire slayer": true, "the vampire diaries": true,
+  "supernatural": true, "avatar: the last airbender": true,
+  "dune: prophecy": true, "station 19": true,
+  "thomas & friends": true, "barney & friends": true,
+  "garfield and friends": true, "super friends": true,
+  "marvel's avengers": true,
+  "the avengers: earth's mightiest heroes": true,
+  "the continental: from the world of john wick": true,
+};
+function serieConhecidaEmPortugues(original) {
+  const n = String(original || "").trim().toLowerCase();
+  if (SERIES_CONHECIDAS_EM_PORTUGUES[n]) return true;
+  return /^(kamp koral|spongebob|woody woodpecker|the simpsons)\b/.test(n);
+}
 function tituloConhecidoDe(titulo, tituloOriginal, idiomaOriginal, tipo) {
   const portugues = String(titulo || "").trim();
   const original = String(tituloOriginal || "").trim();
@@ -191,8 +211,7 @@ function tituloConhecidoDe(titulo, tituloOriginal, idiomaOriginal, tipo) {
   if (original.toLowerCase() === portugues.toLowerCase()) return portugues;
   if (tipo !== "serie") return portugues;
   const idioma = String(idiomaOriginal || "").trim().toLowerCase();
-  if (idioma === "en" &&
-      !SERIES_CONHECIDAS_EM_PORTUGUES[original.toLowerCase()]) {
+  if (idioma === "en" && !serieConhecidaEmPortugues(original)) {
     return original;
   }
   return portugues;
