@@ -128,7 +128,7 @@ function chaveCache(params, hojeISO) {
   const base = params.tipo === "lancamentos"
     ? Object.assign({}, params, { dia: hojeISO })
     : params;
-  return "catalogo:v4:" + JSON.stringify(base);
+  return "catalogo:v5:" + JSON.stringify(base);
 }
 
 /* ---------- TMDB -> modelo do app ---------- */
