@@ -128,7 +128,7 @@
     }
     var idiomaOriginal = texto(bruto.idiomaOriginal, 8).trim().toLowerCase();
     if (!/^[a-z]{2,3}$/.test(idiomaOriginal)) idiomaOriginal = "";
-    /* Nome conhecido no Brasil (0.0.9): a regra local tem
+    /* Nome conhecido no Brasil (0.0.100): a regra local tem
        prioridade sobre tituloConhecido do servidor — função
        antiga/cache pode mandar "Home Alone" para filme que
        aqui é "Esqueceram de Mim". Filme -> pt-BR; série em
@@ -136,12 +136,14 @@
        idioma -> pt-BR. */
     var tipoTitulo = bruto.tipo === "serie" ? "serie" : "filme";
     var tituloConhecido;
-    if (!tituloOriginal) tituloConhecido = titulo;
-    else if (tipoTitulo !== "serie") tituloConhecido = titulo;
-    else if (idiomaOriginal === "en" &&
-        tituloOriginal.toLowerCase() !== "wednesday") {
-      tituloConhecido = tituloOriginal;
-    } else if (idiomaOriginal) tituloConhecido = titulo;
+    if (typeof BFLogica !== "undefined" && BFLogica.tituloConhecidoDe) {
+      tituloConhecido = BFLogica.tituloConhecidoDe(titulo,
+        tituloOriginal, idiomaOriginal, tipoTitulo,
+        texto(bruto.tituloConhecido, 160).trim());
+    } else if (!tituloOriginal || tipoTitulo !== "serie") {
+      tituloConhecido = titulo;
+    } else if (idiomaOriginal === "en") tituloConhecido = tituloOriginal;
+    else if (idiomaOriginal) tituloConhecido = titulo;
     else tituloConhecido = tituloOriginal;
     var minutos = Math.round(numero(bruto.minutos, 0, 2000));
     return {

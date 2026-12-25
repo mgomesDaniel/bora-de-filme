@@ -121,8 +121,31 @@
      vive na funcao catalogo (servidor), que manda
      tituloConhecido pronto; aqui ela cobre titulo guardado
      antigo, sem o campo novo. */
-  var SERIES_CONHECIDAS_EM_PORTUGUES = { "wednesday": true };
-  function tituloConhecidoDe(titulo, tituloOriginal, idiomaOriginal, tipo) {
+  /* Excecoes consagradas: serie em ingles conhecida no Brasil
+     pelo nome em portugues (auditoria 0.0.100). */
+  var SERIES_CONHECIDAS_EM_PORTUGUES = {
+    "wednesday": true, "everybody hates chris": true,
+    "everybody still hates chris": true,
+    "the fresh prince of bel air": true, "my wife and kids": true,
+    "full house": true, "the simpsons": true,
+    "spongebob squarepants": true, "woody woodpecker": true,
+    "the new woody woodpecker show": true, "the x files": true,
+    "buffy the vampire slayer": true, "the vampire diaries": true,
+    "supernatural": true, "avatar the last airbender": true,
+    "dune prophecy": true, "station 19": true,
+    "thomas friends": true, "barney friends": true,
+    "garfield and friends": true, "super friends": true,
+    "marvel s avengers": true,
+    "the avengers earth s mightiest heroes": true,
+    "the continental from the world of john wick": true
+  };
+  function serieConhecidaEmPortugues(original) {
+    var n = normalizar(original);
+    if (SERIES_CONHECIDAS_EM_PORTUGUES[n]) return true;
+    return /^(kamp koral|spongebob|woody woodpecker|the simpsons)\b/.test(n);
+  }
+  function tituloConhecidoDe(titulo, tituloOriginal, idiomaOriginal, tipo,
+      conhecidoServidor) {
     var portugues = String(titulo || "").trim();
     var original = String(tituloOriginal || "").trim();
     if (!original) return portugues;
@@ -131,15 +154,19 @@
       return portugues;
     }
     if (tipo !== "serie") return portugues;
+    if (serieConhecidaEmPortugues(original)) return portugues;
     var idioma = String(idiomaOriginal || "").trim().toLowerCase();
-    if (idioma === "en" &&
-        !SERIES_CONHECIDAS_EM_PORTUGUES[normalizar(original)]) {
-      return original;
-    }
+    if (idioma === "en") return original;
     if (idioma) return portugues;
-    /* Sem idioma (dado guardado antigo): serie segue o
-       comportamento anterior (original) ate o servidor
-       atualizar o titulo com tituloConhecido. */
+    /* Sem idioma (funcao antiga nao mandava idiomaOriginal):
+       se o servidor apontou o nome em portugues, ou o original
+       nao e alfabeto latino (Round 6, Pokemon, Naruto), o
+       conhecido aqui e o portugues. */
+    if (conhecidoServidor &&
+        normalizar(conhecidoServidor) === normalizar(portugues)) {
+      return portugues;
+    }
+    if (/[^\u0000-\u024f]/.test(original)) return portugues;
     return original;
   }
 
@@ -419,6 +446,7 @@
     opcoesOndeAssistiu: opcoesOndeAssistiu,
     fraseOndeAssistiu: fraseOndeAssistiu,
     normalizar: normalizar, tituloConhecidoDe: tituloConhecidoDe,
+    serieConhecidaEmPortugues: serieConhecidaEmPortugues,
     porId: porId,
     faixaDuracao: faixaDuracao, rotuloDuracao: rotuloDuracao,
     violaRestricao: violaRestricao, afinidadeGeneros: afinidadeGeneros,
