@@ -11,7 +11,8 @@
 //   recomendados  discover filme+série nos provedores assinados
 //                 (listas já vêm com plataformas/plataformasExtras
 //                 do Brasil, para o cartão mostrar onde assistir)
-//   busca         search/multi por termo
+//   busca         search/multi por termo (acha pelo nome em
+//                 português e pelo nome original)
 //   lancamentos   em cartaz, estreias no cinema e chegando nos
 //                 streamings (datas conhecidas pela fonte)
 //   detalhe       um título com duração, gêneros, sinopse e
@@ -127,7 +128,7 @@ function chaveCache(params, hojeISO) {
   const base = params.tipo === "lancamentos"
     ? Object.assign({}, params, { dia: hojeISO })
     : params;
-  return "catalogo:v2:" + JSON.stringify(base);
+  return "catalogo:v3:" + JSON.stringify(base);
 }
 
 /* ---------- TMDB -> modelo do app ---------- */
@@ -176,6 +177,14 @@ function mapearTitulo(bruto, midiaForcada) {
   if (!midia || !Number.isInteger(tmdbId) || tmdbId <= 0) return null;
   const titulo = String(bruto.title || bruto.name || "").trim();
   if (!titulo) return null;
+  // Nome original (0.0.6): original_title no filme,
+  // original_name na série. Igual ao nome em português não
+  // repete: vai vazio e o app mostra só um nome.
+  let tituloOriginal = String(
+    bruto.original_title || bruto.original_name || "").trim().slice(0, 160);
+  if (tituloOriginal.toLowerCase() === titulo.toLowerCase()) {
+    tituloOriginal = "";
+  }
   const data = String(bruto.release_date || bruto.first_air_date || "");
   const generos = generosDe(bruto);
   let minutos = 0;
@@ -195,6 +204,7 @@ function mapearTitulo(bruto, midiaForcada) {
   return {
     id: "tmdb-" + midia + "-" + tmdbId,
     titulo,
+    tituloOriginal,
     tipo: midia,
     ano: /^\d{4}/.test(data) ? Number(data.slice(0, 4)) : 0,
     minutos: Math.max(0, Math.min(2000, Math.round(minutos))),
@@ -596,7 +606,7 @@ async function atender(req) {
   if (!chaveTmdb) {
     return erroJson(
       "O catálogo real ainda não foi ligado no servidor. " +
-      "O app segue com o catálogo de exemplo por enquanto.", 503);
+      "Tente de novo em instantes.", 503);
   }
 
   const hoje = new Date();
