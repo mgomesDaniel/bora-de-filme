@@ -1,6 +1,6 @@
 "use strict";
 /* ============================================================
-   Bora de Filme 0.0.6 — interface
+   Bora de Filme 0.0.8 — interface
    Login só com Google (visitante continua). Catálogo real
    via função "catalogo" no servidor (TMDB, sem chave no app):
    indicações dos streamings assinados, busca real e aba
@@ -31,6 +31,9 @@
       comecoFeito: false,
       mescladoCom: "",
       servidorTitulos: [],
+      perfilAtualizadoEm: "",
+      ultimoSyncEm: "",
+      syncPendente: false,
       humor: "",
       perfil: {
         generos: [], plataformas: [], companhia: [],
@@ -52,6 +55,12 @@
       base.comecoFeito = !!salvo.comecoFeito;
       base.mescladoCom = typeof salvo.mescladoCom === "string"
         ? salvo.mescladoCom : "";
+      base.perfilAtualizadoEm =
+        typeof salvo.perfilAtualizadoEm === "string"
+          ? salvo.perfilAtualizadoEm : "";
+      base.ultimoSyncEm = typeof salvo.ultimoSyncEm === "string"
+        ? salvo.ultimoSyncEm : "";
+      base.syncPendente = !!salvo.syncPendente;
       base.servidorTitulos = Array.isArray(salvo.servidorTitulos)
         ? salvo.servidorTitulos.filter(function (x) {
             return typeof x === "string";
@@ -109,6 +118,7 @@
   var S = carregar();
   var abaAtual = "indicacoes";
   var listaPerfil = "quero";
+  var amizadesPerfil = "solicitacoes"; // aba da área Amizades
   var filtros = { busca: "", tipo: "", genero: "", ano: "", duracao: "",
                   plataforma: "", notaMinima: "", humor: "" };
   var rascunhoPerfil = null;      // perfil sendo editado (começo/Perfil)
@@ -384,6 +394,7 @@
   function estadoRemotoPadrao() {
     return {
       loaded: false, loading: false, error: "",
+      syncEstado: "", ultimaSync: "",
       profiles: {}, follows: [], titulosPorUsuario: {},
       indicacoes: [], sessoes: [], mensagensPorSessao: {},
       waConsents: [], waContacts: {}, waMine: "", blocked: [],
@@ -401,6 +412,8 @@
   var REMOTE = estadoRemotoPadrao();
   var syncWs = null, syncPoll = null, syncHeartbeat = null, syncRef = 1;
   var syncRefreshTimer = null, pushTimer = null, presenceTimer = null;
+  var retryTimer = null, tentativasSubida = 0;
+  var syncEmAndamento = null, contaBaixadaId = "";
   var sessaoRascunho = { tituloId: "", data: "", hora: "20:00" };
   var chatRemota = false;
   var pessoaAbertaId = null;
@@ -618,9 +631,13 @@
       var nome = AUTH.user && AUTH.user.name
         ? ", " + AUTH.user.name.split(" ")[0] : "";
       recado("Bem-vindo(a)" + nome + "! Bora de filme?");
-      if (!S.comecoFeito) abrirComeco(false);
       desenhar();
-      sincronizarTudo();
+      /* Baixa a conta ANTES de perguntar o gosto: aparelho novo
+         não começa do zero nem sobrescreve o servidor. */
+      sincronizarTudo().then(function () {
+        if (!S.comecoFeito && SY.perfilVazio(S.perfil)) abrirComeco(false);
+        desenhar();
+      });
     });
   };
 
@@ -650,7 +667,12 @@
           salvar();
           el("entrada").classList.remove("aberta");
           desenhar();
-          sincronizarTudo();
+          sincronizarTudo().then(function () {
+            if (!S.comecoFeito && SY.perfilVazio(S.perfil)) {
+              abrirComeco(false);
+            }
+            desenhar();
+          });
         }
       });
     }
@@ -681,6 +703,10 @@
 
   function subirPerfilETitulos() {
     if (!online()) return Promise.resolve(false);
+    /* Nunca sobe antes de baixar esta conta neste aparelho:
+       é isso que impedia o aparelho novo/vazio de apagar o
+       gosto e as listas bons do servidor. */
+    if (contaBaixadaId !== meuId()) return sincronizarTudo();
     var agora = new Date().toISOString();
     var linhaPerfil = SY.perfilParaLinha(meuId(), S.perfil, AUTH.user, agora);
     var linhas = SY.listasParaLinhas(meuId(), S.listas, agora);
@@ -709,22 +735,54 @@
     }
     return Promise.all(passos).then(function () {
       S.servidorTitulos = atuais;
+      S.syncPendente = false;
+      S.ultimoSyncEm = agora;
+      tentativasSubida = 0;
+      REMOTE.syncEstado = "sincronizado";
+      REMOTE.ultimaSync = agora;
+      REMOTE.error = "";
       salvar();
       return true;
     });
   }
 
+  function tentarSubida() {
+    if (!online()) {
+      REMOTE.syncEstado = "pendente";
+      return Promise.resolve(false);
+    }
+    REMOTE.syncEstado = "sincronizando";
+    return subirPerfilETitulos().then(function (ok) {
+      if (ok && (abaAtual === "perfil" || abaAtual === "sessoes")) desenhar();
+      return ok;
+    }).catch(function (e) {
+      S.syncPendente = true;
+      salvar();
+      REMOTE.syncEstado = "erro";
+      REMOTE.error = SY.mensagemErroSync(e);
+      recado("Não deu para sincronizar agora. Suas alterações " +
+        "continuam salvas neste aparelho e eu tento de novo sozinho.");
+      if (abaAtual === "perfil" || abaAtual === "sessoes") desenhar();
+      /* Fila com retry: 5s, 15s, 60s, 60s... até subir. */
+      tentativasSubida++;
+      clearTimeout(retryTimer);
+      var espera = [5000, 15000, 60000][Math.min(tentativasSubida - 1, 2)];
+      retryTimer = setTimeout(function () {
+        if (S.syncPendente && online()) tentarSubida();
+      }, espera);
+      return false;
+    });
+  }
+
   function agendarSubida() {
-    if (!online()) return;
+    /* Marca pendente já (sobrevive a fechar o app) e sobe na
+       hora, com um respiro curto para juntar toques seguidos. */
+    S.syncPendente = true;
+    salvar();
+    if (!online()) { REMOTE.syncEstado = "pendente"; return; }
+    REMOTE.syncEstado = "sincronizando";
     clearTimeout(pushTimer);
-    pushTimer = setTimeout(function () {
-      subirPerfilETitulos().catch(function (e) {
-        REMOTE.error = SY.mensagemErroSync(e);
-        recado("Não deu para sincronizar agora. Suas alterações " +
-          "continuam salvas neste aparelho.");
-        if (abaAtual === "perfil" || abaAtual === "sessoes") desenhar();
-      });
-    }, 700);
+    pushTimer = setTimeout(tentarSubida, 700);
   }
 
   /* Primeira sincronização desta conta neste aparelho: baixa o que
@@ -740,11 +798,25 @@
         ? SY.linhaParaPerfil(res[0][0]) : null;
       var linhas = res[1] || [];
       var mesclado = SY.mesclar(
-        { perfil: S.perfil, listas: S.listas }, perfilRemoto, linhas);
+        { perfil: S.perfil, listas: S.listas }, perfilRemoto, linhas, {
+          perfilAtualizadoEm: S.perfilAtualizadoEm,
+          perfilRemotoAtualizadoEm: res[0] && res[0][0]
+            ? res[0][0].updated_at : "",
+          conhecidosServidor: S.mescladoCom === id
+            ? S.servidorTitulos : [],
+          ultimoSyncEm: S.ultimoSyncEm
+        });
       S.perfil = mesclado.perfil;
       S.listas = mesclado.listas;
+      if (mesclado.perfilAtualizadoEm) {
+        S.perfilAtualizadoEm = mesclado.perfilAtualizadoEm;
+      }
+      /* Conta que já tinha gosto no servidor não refaz o
+         começo em aparelho novo. */
+      if (!SY.perfilVazio(S.perfil)) S.comecoFeito = true;
       S.servidorTitulos = linhas.map(function (l) { return l.title_id; });
       S.mescladoCom = id;
+      contaBaixadaId = id;
       salvar();
       return true;
     });
@@ -855,26 +927,39 @@
 
   function sincronizarTudo() {
     if (!online()) return Promise.resolve(false);
+    if (syncEmAndamento) return syncEmAndamento;
     REMOTE.loading = true;
-    var preparo = S.mescladoCom !== meuId()
-      ? mesclarComServidor()
-      : Promise.resolve(true);
-    return preparo
+    REMOTE.syncEstado = "sincronizando";
+    /* TODA abertura/login baixa perfil e listas e mescla
+       (0.0.8) — antes só a primeira vez baixava, e depois o
+       aparelho velho subia por cima sem nunca receber o que
+       o outro aparelho mudou. */
+    syncEmAndamento = mesclarComServidor()
       .then(function () { return subirPerfilETitulos(); })
       .then(function () { return carregarRemoto(); })
       .then(function (ok) {
+        syncEmAndamento = null;
+        if (ok) {
+          REMOTE.syncEstado = S.syncPendente ? "pendente" : "sincronizado";
+          if (!REMOTE.ultimaSync) REMOTE.ultimaSync = S.ultimoSyncEm;
+          iniciarRealtime(); iniciarPresenca();
+        } else {
+          REMOTE.syncEstado = "erro";
+          iniciarPolling();
+        }
         atualizarTelaAposSync();
-        if (ok) { iniciarRealtime(); iniciarPresenca(); }
-        else iniciarPolling();
         return ok;
       })
       .catch(function (e) {
+        syncEmAndamento = null;
         REMOTE.loading = false;
+        REMOTE.syncEstado = "erro";
         REMOTE.error = SY.mensagemErroSync(e);
         atualizarTelaAposSync();
         iniciarPolling();
         return false;
       });
+    return syncEmAndamento;
   }
 
   /* ----- tempo real (WebSocket) com polling honesto de reserva ----- */
@@ -953,6 +1038,8 @@
     if (syncPoll) { clearInterval(syncPoll); syncPoll = null; }
     clearTimeout(syncRefreshTimer);
     clearTimeout(pushTimer);
+    clearTimeout(retryTimer);
+    contaBaixadaId = "";
     pararPresenca();
   }
 
@@ -1397,8 +1484,11 @@
         REMOTE.follows.push({ follower_id: meuId(), following_id: id });
       }
       recado(sigo ? "Você deixou de seguir " + nomePessoa(id) + "."
-                  : "Agora você segue " + nomePessoa(id) +
-                    ". Viram amigos quando a pessoa seguir de volta.");
+                  : pessoaMeSegue(id)
+                    ? "Agora vocês são amigos mútuos: " + nomePessoa(id) +
+                      " já seguia você."
+                    : "Agora você segue " + nomePessoa(id) +
+                      ". Viram amigos quando a pessoa seguir de volta.");
       desenhar();
       if (pessoaAbertaId === id &&
           el("folha").classList.contains("aberta")) abrirPessoa(id);
@@ -1591,6 +1681,119 @@
       ". Vocês viram amigos quando um segue o outro de volta.</p>" +
       '<div class="linha-botoes"><button type="button" class="botao largo" ' +
       'data-acao="ir-amigos">Adicionar e ver amigos</button></div></div>';
+  }
+
+  /* ----- Amizades no Perfil (0.0.7) -----
+     Solicitações de amizade (me seguem e eu ainda não sigo de
+     volta), quem me segue e quem eu sigo, a partir dos follows
+     já sincronizados e filtrados pelo servidor. Perfil
+     invisível conhecido e pessoa bloqueada nunca aparecem. */
+  function dadosAmizades() {
+    var invisiveis = Object.keys(REMOTE.profiles).filter(function (id) {
+      var perfil = REMOTE.profiles[id];
+      return perfil && perfil.invisible;
+    });
+    return SY.amizades(REMOTE.follows, meuId(), REMOTE.blocked,
+      invisiveis);
+  }
+  function rotuloRelacao(relacao) {
+    if (relacao === "mutuo") return "amigo mútuo";
+    if (relacao === "voce-segue") return "você segue";
+    return "segue você";
+  }
+  function cartaoAmizadeHTML(item, solicitacao) {
+    var amigo = amigoMapeado(item.id);
+    var nome = amigo ? amigo.nome : nomePessoa(item.id);
+    var sigo = item.relacao !== "segue-voce";
+    return '<article class="amigo">' +
+      avatarHTML(nome, amigo ? amigo.avatar : "", item.id) +
+      '<div class="info"><p class="nome">' + esc(nome) + "</p>" +
+      '<p class="meta">' + esc(amigo ? amigo.presenca : "offline") +
+      " · " + rotuloRelacao(item.relacao) + "</p>" +
+      '<div class="acoes-amigo">' +
+      '<button type="button" class="botao' + (sigo ? " secundario" : "") +
+      '" data-acao="seguir" data-id="' + esc(item.id) + '">' +
+      (sigo ? "Deixar de seguir"
+        : solicitacao ? "Seguir de volta" : "Seguir") + "</button>" +
+      '<button type="button" class="botao secundario" ' +
+      'data-acao="ver-pessoa" data-id="' + esc(item.id) +
+      '">Ver perfil</button></div></div></article>';
+  }
+  function amizadesPerfilHTML() {
+    var html = '<h2 class="secao">Amizades</h2>';
+    if (!online()) {
+      return html +
+        '<div class="aviso"><strong>Solicitações de amizade e quem ' +
+        "segue você</strong>" +
+        '<p class="sub">Entre com Google para ver quem segue você, ' +
+        "aceitar solicitações seguindo de volta e acompanhar quem " +
+        "você segue. Vocês viram amigos quando um segue o outro " +
+        "de volta.</p>" +
+        '<div class="linha-botoes"><button type="button" ' +
+        'class="botao largo" data-acao="conta-google">' +
+        "Entrar com Google e adicionar amigos</button></div></div>";
+    }
+    var dados = dadosAmizades();
+    var abas = [
+      ["solicitacoes", "Solicitações", dados.solicitacoes.length],
+      ["seguidores", "Quem me segue", dados.seguidores.length],
+      ["seguindo", "Quem eu sigo", dados.seguindo.length]
+    ];
+    html += '<p class="sub">Quem segue você aparece aqui. Seguir de ' +
+      "volta faz vocês virarem amigos mútuos.</p>" +
+      '<div class="chips" role="tablist" aria-label="Amizades">' +
+      abas.map(function (par) {
+        var badge = par[0] === "solicitacoes" && par[2]
+          ? ' <span class="badge-amizades" aria-label="' + par[2] +
+            (par[2] === 1 ? " solicitação nova" : " solicitações novas") +
+            '">' + par[2] + "</span>"
+          : "";
+        return '<button type="button" class="chip' +
+          (amizadesPerfil === par[0] ? " marcado" : "") +
+          '" data-acao="amizades-perfil" data-valor="' + par[0] +
+          '" role="tab" aria-selected="' +
+          (amizadesPerfil === par[0]) + '">' + par[1] +
+          (par[0] === "solicitacoes" ? badge : " (" + par[2] + ")") +
+          "</button>";
+      }).join("") + "</div>";
+    if (REMOTE.loading && !REMOTE.loaded) {
+      html += '<div class="vazio"><strong>Buscando suas amizades…</strong>' +
+        "Um instante, falando com o servidor.</div>";
+    } else if (REMOTE.error && !REMOTE.loaded) {
+      html += '<div class="vazio"><strong>Não deu para carregar ' +
+        "suas amizades</strong>" + esc(REMOTE.error) +
+        '<div class="linha-botoes"><button type="button" ' +
+        'class="botao secundario" data-acao="sincronizar-agora">' +
+        "Tentar de novo</button></div></div>";
+    } else if (amizadesPerfil === "solicitacoes") {
+      html += dados.solicitacoes.length
+        ? dados.solicitacoes.map(function (item) {
+            return cartaoAmizadeHTML(item, true);
+          }).join("")
+        : '<div class="vazio"><strong>Nenhuma solicitação de ' +
+          "amizade</strong>Quando alguém seguir você e você ainda " +
+          "não seguir de volta, aparece aqui para você decidir.</div>";
+    } else if (amizadesPerfil === "seguidores") {
+      html += dados.seguidores.length
+        ? dados.seguidores.map(function (item) {
+            return cartaoAmizadeHTML(item, false);
+          }).join("")
+        : '<div class="vazio"><strong>Ninguém segue você ainda</strong>' +
+          "Adicione amigos buscando pelo nome ou pelo e-mail; " +
+          "quando seguirem você, aparecem aqui.</div>";
+    } else {
+      html += dados.seguindo.length
+        ? dados.seguindo.map(function (item) {
+            return cartaoAmizadeHTML(item, false);
+          }).join("")
+        : '<div class="vazio"><strong>Você ainda não segue ninguém</strong>' +
+          "Busque uma pessoa pelo nome ou pelo e-mail e siga; " +
+          "vocês viram amigos quando ela seguir de volta.</div>";
+    }
+    html += '<div class="linha-botoes"><button type="button" ' +
+      'class="botao largo" data-acao="ir-amigos">' +
+      "Adicionar e ver amigos</button></div>";
+    return html;
   }
 
   /* ----- seções reais da aba Sessões ----- */
@@ -2016,7 +2219,7 @@
       botoesLoginHTML() +
       '<button type="button" class="botao largo" data-acao="entrar-visitante" ' +
       'style="margin-top:14px">Explorar como visitante</button>' +
-      '<div class="aviso"><strong>Versão 0.0.6, honesta:</strong> login ' +
+      '<div class="aviso"><strong>Versão 0.0.8, honesta:</strong> login ' +
       "só com Google, ou explore como visitante. O catálogo real " +
       "(capas, notas e onde assistir no Brasil, com o nome " +
       "pelo qual cada título é conhecido aqui) " +
@@ -2475,6 +2678,46 @@
     }).join("");
   }
 
+  function syncPerfilHTML() {
+    if (!online()) {
+      return '<div class="aviso"><strong>Sincronização:</strong> ' +
+        "visitante neste aparelho — entre com Google para seu gosto " +
+        "e suas listas aparecerem em outro telefone.</div>";
+    }
+    if (REMOTE.syncEstado === "sincronizando") {
+      return '<div class="aviso"><strong>Sincronização:</strong> ' +
+        "sincronizando com o servidor…</div>";
+    }
+    if (REMOTE.syncEstado === "erro") {
+      return '<div class="aviso erro-banner"><strong>Sincronização:</strong> ' +
+        "não deu agora. " + esc(REMOTE.error || "") +
+        " Suas alterações estão salvas neste aparelho." +
+        '<div class="linha-botoes"><button type="button" class="botao" ' +
+        'data-acao="sincronizar-agora">Tentar de novo</button></div></div>';
+    }
+    if (REMOTE.syncEstado === "pendente" || S.syncPendente) {
+      return '<div class="aviso"><strong>Sincronização:</strong> ' +
+        "alterações aguardando para subir — tento de novo sozinho " +
+        "quando a conexão voltar." +
+        '<div class="linha-botoes"><button type="button" class="botao" ' +
+        'data-acao="sincronizar-agora">Sincronizar agora</button></div></div>';
+    }
+    var quando = REMOTE.ultimaSync || S.ultimoSyncEm;
+    var hora = "";
+    if (quando) {
+      var d = new Date(quando);
+      if (!isNaN(d.getTime())) {
+        hora = " às " + String(d.getHours()).padStart(2, "0") + ":" +
+          String(d.getMinutes()).padStart(2, "0");
+      }
+    }
+    return '<div class="aviso banner-sync"><strong>Sincronização:</strong> ' +
+      "tudo sincronizado" + hora +
+      " — gosto, listas e notas na sua conta." +
+      '<div class="linha-botoes"><button type="button" class="botao secundario" ' +
+      'data-acao="sincronizar-agora">Atualizar agora</button></div></div>';
+  }
+
   function renderPerfil() {
     var p = S.perfil;
     function selosDe(valores, rotulos) {
@@ -2490,10 +2733,11 @@
 
     var html = "<h1 class=\"secao\">Seu perfil</h1>" +
       '<p class="sub">' + (online()
-        ? "Conta sincronizada · versão 0.0.6 · gosto e listas no servidor e neste aparelho."
-        : "Visitante neste aparelho · versão 0.0.6 · tudo salvo só aqui.") +
+        ? "Conta sincronizada · versão 0.0.8 · gosto e listas no servidor e neste aparelho."
+        : "Visitante neste aparelho · versão 0.0.8 · tudo salvo só aqui.") +
       "</p>" +
-      amigosEntradaHTML() +
+      syncPerfilHTML() +
+      amizadesPerfilHTML() +
       '<h2 class="secao">Seu gosto</h2>' +
       '<p class="meta">Gêneros favoritos</p><p>' + selosDe(p.generos) + "</p>" +
       '<p class="meta" style="margin-top:9px">Plataformas que assina</p><p>' +
@@ -2552,7 +2796,7 @@
       "Os nomes aparecem no original, como o filme ou a série é " +
       "conhecido; o nome em português fica no detalhe. " +
       "Sem internet, o app avisa e não inventa título nenhum.</p>" +
-      '<p class="sub" style="margin-top:10px">Bora de Filme 0.0.6 · ' +
+      '<p class="sub" style="margin-top:10px">Bora de Filme 0.0.8 · ' +
       "login só com Google · sem nada de exemplo.</p>";
     return html;
   }
@@ -3352,7 +3596,8 @@
     else if (nome === "comeco-pular") {
       S.comecoFeito = true;
       salvar();
-      agendarSubida();
+      /* Pular NÃO sobe nada: subir o perfil vazio daqui era o
+         que apagava o gosto salvo no servidor. */
       fecharComeco();
       desenhar();
       recado("Sem problema: dá para contar seu gosto depois, no Perfil.");
@@ -3364,7 +3609,9 @@
       S.perfil.companhia = rascunhoPerfil.companhia.slice();
       S.perfil.restricoes = rascunhoPerfil.restricoes.slice();
       S.comecoFeito = true;
+      S.perfilAtualizadoEm = new Date().toISOString();
       salvar();
+      agendarSubida();
       fecharComeco();
       desenhar();
       recado("Gosto salvo! As indicações já se ajustaram.");
@@ -3631,12 +3878,19 @@
       desenhar();
       recado("Tentando o catálogo real de novo…");
     }
+    else if (nome === "amizades-perfil") {
+      if (["solicitacoes", "seguidores", "seguindo"].indexOf(valor) >= 0) {
+        amizadesPerfil = valor;
+        desenhar();
+      }
+    }
     else if (nome === "lista-perfil") {
       listaPerfil = valor;
       desenhar();
     }
     else if (nome === "alternar-invisivel") {
       S.perfil.invisivel = !S.perfil.invisivel;
+      S.perfilAtualizadoEm = new Date().toISOString();
       salvar();
       agendarSubida();
       desenhar();
@@ -3675,6 +3929,7 @@
                             erro: "" };
       abaAtual = "indicacoes";
       listaPerfil = "quero";
+      amizadesPerfil = "solicitacoes";
       fecharFolha();
       renderEntrada();
       desenhar();
@@ -3814,7 +4069,12 @@
   /* ---------------- início ---------------- */
   renderEntrada();
   desenhar();
-  if (S.entrou && !S.comecoFeito) abrirComeco(false);
+  if (S.entrou && !S.comecoFeito && !AUTH) abrirComeco(false);
+  if (window.addEventListener) {
+    window.addEventListener("online", function () {
+      if (online()) sincronizarTudo();
+    });
+  }
   iniciarAuth();
 
   // Superfície para os testes automatizados (não muda nada para quem usa).

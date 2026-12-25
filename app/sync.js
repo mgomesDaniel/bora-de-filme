@@ -186,6 +186,15 @@ var BFSync = (function () {
     return listas;
   }
 
+  function perfilVazio(perfil) {
+    perfil = perfil || {};
+    return !soStrings(perfil.generos).length &&
+      !soStrings(perfil.plataformas).length &&
+      !companhiasDe(perfil.companhia).length &&
+      !soStrings(perfil.restricoes).length &&
+      perfil.invisivel !== true;
+  }
+
   /* Mescla o que está no aparelho com o que veio do servidor,
      SEM perder nada dos dois lados:
      - generos/plataformas/restricoes: união;
@@ -201,22 +210,100 @@ var BFSync = (function () {
        Local sem carimbo e remoto com: remoto vence. Nenhum
        dos dois com carimbo: local vence.
      Não muta as entradas. */
-  function mesclar(local, perfilRemoto, linhasRemotas) {
+  function mesclar(local, perfilRemoto, linhasRemotas, opcoes) {
     local = local || {};
+    opcoes = opcoes || {};
     var perfilLocal = local.perfil || {};
     var listasLocais = local.listas || {};
     var remoto = perfilRemoto || {};
-    var listasRemotas = linhasParaListas(linhasRemotas);
 
-    var perfil = {
-      generos: uniao(perfilLocal.generos, remoto.generos),
-      plataformas: uniao(perfilLocal.plataformas, remoto.plataformas),
-      companhia: companhiasDe(
-        companhiasDe(perfilLocal.companhia)
-          .concat(companhiasDe(remoto.companhia))),
-      restricoes: uniao(perfilLocal.restricoes, remoto.restricoes),
-      invisivel: perfilLocal.invisivel === true || remoto.invisivel === true
+    /* Gosto (0.0.8): aparelho novo/vazio NUNCA sobrescreve o
+       servidor, e aparelho velho não apaga o que o outro
+       configurou. Com carimbo dos dois lados, o mais recente
+       vence inteiro (remover plataforma também sincroniza);
+       sem carimbo confiável, união sem perder nada. */
+    var tLocalPerfil = carimbo(opcoes.perfilAtualizadoEm);
+    var tRemotoPerfil = carimbo(opcoes.perfilRemotoAtualizadoEm);
+    var perfil;
+    function perfilDe(fonte) {
+      return {
+        generos: soStrings(fonte.generos),
+        plataformas: soStrings(fonte.plataformas),
+        companhia: companhiasDe(fonte.companhia),
+        restricoes: soStrings(fonte.restricoes),
+        invisivel: fonte.invisivel === true
+      };
+    }
+    if (perfilVazio(perfilLocal) && !perfilVazio(remoto)) {
+      perfil = perfilDe(remoto);
+    } else if (!perfilVazio(perfilLocal) && perfilVazio(remoto)) {
+      perfil = perfilDe(perfilLocal);
+    } else if (tLocalPerfil !== null && tRemotoPerfil !== null &&
+               tLocalPerfil !== tRemotoPerfil) {
+      perfil = perfilDe(tLocalPerfil > tRemotoPerfil ? perfilLocal : remoto);
+    } else {
+      perfil = {
+        generos: uniao(perfilLocal.generos, remoto.generos),
+        plataformas: uniao(perfilLocal.plataformas, remoto.plataformas),
+        companhia: companhiasDe(
+          companhiasDe(perfilLocal.companhia)
+            .concat(companhiasDe(remoto.companhia))),
+        restricoes: uniao(perfilLocal.restricoes, remoto.restricoes),
+        invisivel: perfilLocal.invisivel === true || remoto.invisivel === true
+      };
+    }
+    var perfilAtualizadoEm = null;
+    if (tLocalPerfil !== null || tRemotoPerfil !== null) {
+      perfilAtualizadoEm = new Date(Math.max(tLocalPerfil || 0,
+        tRemotoPerfil || 0)).toISOString();
+    }
+
+    /* Exclusões entre aparelhos (0.0.8): título que este
+       aparelho já conhecia do servidor (conhecidosServidor) e
+       sumiu de um lado foi apagado daquele lado — não
+       ressuscita pela união. Título novo de qualquer lado
+       (desconhecido) sempre entra. Nota local editada depois
+       do último sync vence exclusão remota. */
+    var conhecidos = {};
+    soStrings(opcoes.conhecidosServidor).forEach(function (id) {
+      conhecidos[id] = true;
+    });
+    var idsLocais = {};
+    soStrings(listasLocais.quero).concat(soStrings(listasLocais.favoritos))
+      .concat(Object.keys(asObject(listasLocais.assistidos)))
+      .forEach(function (id) { idsLocais[id] = true; });
+    var linhasFiltradas = (Array.isArray(linhasRemotas) ? linhasRemotas : [])
+      .filter(function (l) {
+        return !(l && conhecidos[l.title_id] && !idsLocais[l.title_id]);
+      });
+    var idsRemotos = {};
+    linhasFiltradas.forEach(function (l) {
+      if (l && l.title_id) idsRemotos[l.title_id] = true;
+    });
+    var tUltimoSync = carimbo(opcoes.ultimoSyncEm);
+    function apagadoNoServidor(id) {
+      if (!conhecidos[id] || idsRemotos[id]) return false;
+      var dados = asObject(asObject(listasLocais.assistidos)[id]);
+      var tNota = carimbo(dados.atualizadoEm);
+      return !(tNota !== null && tUltimoSync !== null && tNota > tUltimoSync);
+    }
+    var listasLocaisFiltradas = {
+      quero: soStrings(listasLocais.quero).filter(function (id) {
+        return !apagadoNoServidor(id);
+      }),
+      favoritos: soStrings(listasLocais.favoritos).filter(function (id) {
+        return !apagadoNoServidor(id);
+      }),
+      assistidos: {}
     };
+    Object.keys(asObject(listasLocais.assistidos)).forEach(function (id) {
+      if (!apagadoNoServidor(id)) {
+        listasLocaisFiltradas.assistidos[id] =
+          asObject(listasLocais.assistidos)[id];
+      }
+    });
+    listasLocais = listasLocaisFiltradas;
+    var listasRemotas = linhasParaListas(linhasFiltradas);
 
     var assistidos = {};
     var assistidosLocais = asObject(listasLocais.assistidos);
@@ -268,7 +355,8 @@ var BFSync = (function () {
       favoritos: uniao(listasLocais.favoritos, listasRemotas.favoritos),
       assistidos: assistidos
     };
-    return { perfil: perfil, listas: listas };
+    return { perfil: perfil, listas: listas,
+             perfilAtualizadoEm: perfilAtualizadoEm };
   }
 
   /* Linha de profiles + linhas de user_titles da pessoa ->
@@ -668,6 +756,45 @@ var BFSync = (function () {
       doisDigitos(d.getHours()) + ":" + doisDigitos(d.getMinutes());
   }
 
+  /* Amizades do Perfil (0.0.7): separa, a partir das linhas
+     de follows já filtradas pelo servidor, quem me segue, quem
+     eu sigo e as solicitações (me seguem e eu ainda não sigo
+     de volta). Bloqueados e perfis invisíveis conhecidos ficam
+     fora de todas as listas; duplicados e eu mesmo também.
+     Cada item: {id, relacao} com relacao "mutuo" |
+     "voce-segue" | "segue-voce". Não muta a entrada. */
+  function amizades(follows, meuId, bloqueados, invisiveis) {
+    var fora = {};
+    asArray(bloqueados).concat(asArray(invisiveis)).forEach(function (id) {
+      if (id) fora[id] = true;
+    });
+    var sigo = [], meSeguem = [];
+    (Array.isArray(follows) ? follows : []).forEach(function (f) {
+      if (!f || !meuId) return;
+      if (f.follower_id === meuId && f.following_id &&
+          f.following_id !== meuId && !fora[f.following_id] &&
+          sigo.indexOf(f.following_id) < 0)
+        sigo.push(f.following_id);
+      if (f.following_id === meuId && f.follower_id &&
+          f.follower_id !== meuId && !fora[f.follower_id] &&
+          meSeguem.indexOf(f.follower_id) < 0)
+        meSeguem.push(f.follower_id);
+    });
+    function item(id) {
+      var euSigo = sigo.indexOf(id) >= 0;
+      var meSegue = meSeguem.indexOf(id) >= 0;
+      return { id: id, relacao: euSigo && meSegue ? "mutuo"
+        : euSigo ? "voce-segue" : "segue-voce" };
+    }
+    return {
+      solicitacoes: meSeguem.filter(function (id) {
+        return sigo.indexOf(id) < 0;
+      }).map(item),
+      seguidores: meSeguem.map(item),
+      seguindo: sigo.map(item)
+    };
+  }
+
   function idsAmigosMutuos(follows, meuId) {
     var sigo = [], meSeguem = [];
     (Array.isArray(follows) ? follows : []).forEach(function (f) {
@@ -692,6 +819,7 @@ var BFSync = (function () {
     listasParaLinhas: listasParaLinhas,
     linhasParaListas: linhasParaListas,
     mesclar: mesclar,
+    perfilVazio: perfilVazio,
     mapearAmigo: mapearAmigo,
     mapearSessao: mapearSessao,
     mapearIndicacao: mapearIndicacao,
@@ -720,6 +848,7 @@ var BFSync = (function () {
     ordenarComentarios: ordenarComentarios,
     formatarQuandoComentario: formatarQuandoComentario,
     saoMutuos: saoMutuos,
+    amizades: amizades,
     idsAmigosMutuos: idsAmigosMutuos
   };
 })();
