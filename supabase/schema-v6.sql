@@ -75,7 +75,7 @@ create policy follows_insert on public.follows
     and following_id <> auth.uid()
     and exists (select 1 from public.profiles p
                  where p.id = follows.following_id
-                   and p.invisible = false)
+                   and p.is_private = false)
     and not public.bf_is_blocked_pair(follower_id, following_id)
   );
 
