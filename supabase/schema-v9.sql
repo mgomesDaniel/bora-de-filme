@@ -901,6 +901,40 @@ exception
 end;
 $$;
 
+-- ---------- funções: derrubar antes de recriar ----------
+-- CREATE OR REPLACE não muda tipo de retorno nem nome de parâmetro
+-- (ERROR 42P13: cannot change return type of existing function).
+-- As RPCs reais de busca tinham outro retorno/parâmetros, então
+-- TODAS as funções recriadas abaixo são derrubadas antes. Policies
+-- que dependem delas saem primeiro e são recriadas na seção de
+-- RLS logo depois; nenhum dado é tocado.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select policyname, tablename
+      from pg_policies
+     where schemaname = 'public'
+       and tablename in ('profiles', 'user_titles', 'follows',
+         'recommendations', 'watch_sessions', 'session_members',
+         'session_messages', 'private_contacts', 'whatsapp_consents',
+         'blocks', 'reports', 'title_comments')
+  loop
+    execute format('drop policy if exists %I on public.%I',
+                   r.policyname, r.tablename);
+  end loop;
+end;
+$$;
+
+drop function if exists public.bf_buscar_por_nome(text);
+drop function if exists public.bf_buscar_por_email(text);
+drop function if exists public.bf_normalizar_busca(text);
+drop function if exists public.bf_are_mutual_follows(uuid, uuid);
+drop function if exists public.bf_is_blocked_pair(uuid, uuid);
+drop function if exists public.bf_is_session_member(uuid, uuid);
+drop function if exists public.bf_is_session_host(uuid, uuid);
+
 -- ---------- funções auxiliares das policies ----------
 create or replace function public.bf_are_mutual_follows(a uuid, b uuid)
 returns boolean
