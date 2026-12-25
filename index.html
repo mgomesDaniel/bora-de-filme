@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bora de Filme — indicações de filmes e séries pelo seu gosto</title>
+<meta name="description" content="Bora de Filme é um app Android de indicação de filmes e séries: indicações pelo seu gosto, suas listas, sessão combinada com amigos e login com Google ou Discord.">
+<style>
+  :root {
+    --fundo: #070B1A;
+    --destaque: #FF4E64;
+    --texto: #F4F2EA;
+    --texto-suave: #B9BCD0;
+    --cartao: #101736;
+    --borda: #232B52;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--fundo);
+    color: var(--texto);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+  }
+  .conteudo {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 48px 20px 64px;
+  }
+  .logo {
+    font-size: 2.4rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    margin: 0 0 8px;
+  }
+  .logo .destaque { color: var(--destaque); }
+  .slogan {
+    font-size: 1.15rem;
+    color: var(--texto-suave);
+    margin: 0 0 40px;
+  }
+  h2 {
+    font-size: 1.35rem;
+    margin: 40px 0 12px;
+  }
+  p { margin: 0 0 16px; }
+  ul.funcionalidades {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 12px;
+  }
+  ul.funcionalidades li {
+    background: var(--cartao);
+    border: 1px solid var(--borda);
+    border-radius: 12px;
+    padding: 16px 18px;
+  }
+  ul.funcionalidades strong { color: var(--destaque); }
+  .aviso {
+    border-left: 4px solid var(--destaque);
+    background: var(--cartao);
+    border-radius: 0 12px 12px 0;
+    padding: 16px 18px;
+    margin: 24px 0;
+  }
+  a { color: var(--destaque); }
+  footer {
+    margin-top: 56px;
+    padding-top: 24px;
+    border-top: 1px solid var(--borda);
+    color: var(--texto-suave);
+    font-size: 0.95rem;
+  }
+  @media (max-width: 480px) {
+    .logo { font-size: 1.9rem; }
+    .conteudo { padding: 32px 16px 48px; }
+  }
+</style>
+</head>
+<body>
+<main class="conteudo">
+  <h1 class="logo">Bora de <span class="destaque">Filme</span></h1>
+  <p class="slogan">Indicações de filmes e séries pelo seu gosto — e sessão combinada com quem você gosta.</p>
+
+  <p>
+    O <strong>Bora de Filme</strong> é um app Android para quem perde mais tempo
+    escolhendo o que assistir do que assistindo. Ele aprende o seu gosto,
+    organiza suas listas e ajuda você a combinar a sessão com os amigos,
+    sem aquela conversa infinita de “tanto faz, escolhe você”.
+  </p>
+
+  <h2>O que o app faz</h2>
+  <ul class="funcionalidades">
+    <li>
+      <strong>Indicações pelo seu gosto.</strong>
+      Você marca o que quer ver, o que já assistiu e dá notas; o app usa isso
+      para indicar filmes e séries que combinam com você, com busca e filtros
+      por humor e por plataforma de streaming.
+    </li>
+    <li>
+      <strong>Suas listas, do seu jeito.</strong>
+      Lista do que quer assistir, do que já viu, favoritos e comentários
+      curtos — e, se quiser, você compartilha suas listas com amigos.
+      Quem não é seu amigo não vê nada.
+    </li>
+    <li>
+      <strong>Sessão combinada com amigos.</strong>
+      Escolha um título, marque o dia e a hora, convide os amigos e conversem
+      no chat da sessão até a hora de dar o play. Também dá para indicar um
+      filme direto para um amigo.
+    </li>
+    <li>
+      <strong>Login com Google ou Discord.</strong>
+      Entre com a conta que você já tem — e, se quiser, vincule as duas na
+      mesma conta do app. A senha nunca passa pelo Bora de Filme: o login
+      acontece nas páginas oficiais do Google e do Discord.
+    </li>
+    <li>
+      <strong>Modo visitante.</strong>
+      Dá para explorar o app sem criar conta. Você só faz login quando quiser
+      salvar suas listas e usar a parte social com amigos.
+    </li>
+  </ul>
+
+  <h2>Em que pé o app está</h2>
+  <div class="aviso">
+    <p>
+      Sendo bem direto: o Bora de Filme está em fase inicial de desenvolvimento.
+      Nesta fase, o catálogo de filmes e séries é um <strong>catálogo de
+      exemplo</strong>, montado para testar o app — não é um catálogo completo
+      nem atualizado em tempo real.
+    </p>
+    <p>
+      A informação de <strong>onde assistir</strong> a cada título também está
+      em construção e deve ser conferida na plataforma antes de você se
+      programar: catálogos de streaming mudam o tempo todo, e a gente não
+      promete disponibilidade em tempo real.
+    </p>
+  </div>
+
+  <h2>Privacidade</h2>
+  <p>
+    Suas listas só aparecem para amigos mútuos, existe perfil invisível para
+    quem quer sumir do mapa, e número de WhatsApp só é compartilhado se os
+    dois lados aceitarem. Os detalhes estão na
+    <a href="privacidade.html">política de privacidade</a>.
+  </p>
+
+  <h2>Contato</h2>
+  <p>
+    Dúvidas, sugestões ou pedidos sobre seus dados: fale com o desenvolvedor
+    pelo canal informado na página do app.
+  </p>
+
+  <footer>
+    <p>Bora de Filme — app Android em desenvolvimento.</p>
+    <p><a href="privacidade.html">Política de privacidade</a></p>
+  </footer>
+</main>
+</body>
+</html>
