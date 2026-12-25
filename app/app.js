@@ -1,6 +1,6 @@
 "use strict";
 /* ============================================================
-   Bora de Filme 0.0.8 — interface
+   Bora de Filme 0.0.9 — interface
    Login só com Google (visitante continua). Catálogo real
    via função "catalogo" no servidor (TMDB, sem chave no app):
    indicações dos streamings assinados, busca real e aba
@@ -931,7 +931,7 @@
     REMOTE.loading = true;
     REMOTE.syncEstado = "sincronizando";
     /* TODA abertura/login baixa perfil e listas e mescla
-       (0.0.8) — antes só a primeira vez baixava, e depois o
+       (0.0.9) — antes só a primeira vez baixava, e depois o
        aparelho velho subia por cima sem nunca receber o que
        o outro aparelho mudou. */
     syncEmAndamento = mesclarComServidor()
@@ -2116,13 +2116,17 @@
      só quando é diferente. */
   function nomePrincipal(titulo) {
     if (!titulo) return "Título";
+    /* 0.0.9: regra local primeiro — servidor/cache antigo
+       pode mandar "Home Alone"; aqui o filme é conhecido
+       como "Esqueceram de Mim". */
+    if (L && L.tituloConhecidoDe && titulo.titulo) {
+      var local = L.tituloConhecidoDe(titulo.titulo,
+        titulo.tituloOriginal, titulo.idiomaOriginal, titulo.tipo);
+      if (local) return local;
+    }
     var conhecido = titulo.tituloConhecido
       ? String(titulo.tituloConhecido).trim() : "";
     if (conhecido) return conhecido;
-    if (L && L.tituloConhecidoDe) {
-      return L.tituloConhecidoDe(titulo.titulo, titulo.tituloOriginal,
-        titulo.idiomaOriginal, titulo.tipo) || "Título";
-    }
     return String(titulo.titulo || titulo.tituloOriginal || "Título");
   }
   function nomeAlternativoHTML(titulo) {
@@ -2219,7 +2223,7 @@
       botoesLoginHTML() +
       '<button type="button" class="botao largo" data-acao="entrar-visitante" ' +
       'style="margin-top:14px">Explorar como visitante</button>' +
-      '<div class="aviso"><strong>Versão 0.0.8, honesta:</strong> login ' +
+      '<div class="aviso"><strong>Versão 0.0.9, honesta:</strong> login ' +
       "só com Google, ou explore como visitante. O catálogo real " +
       "(capas, notas e onde assistir no Brasil, com o nome " +
       "pelo qual cada título é conhecido aqui) " +
@@ -2733,8 +2737,8 @@
 
     var html = "<h1 class=\"secao\">Seu perfil</h1>" +
       '<p class="sub">' + (online()
-        ? "Conta sincronizada · versão 0.0.8 · gosto e listas no servidor e neste aparelho."
-        : "Visitante neste aparelho · versão 0.0.8 · tudo salvo só aqui.") +
+        ? "Conta sincronizada · versão 0.0.9 · gosto e listas no servidor e neste aparelho."
+        : "Visitante neste aparelho · versão 0.0.9 · tudo salvo só aqui.") +
       "</p>" +
       syncPerfilHTML() +
       amizadesPerfilHTML() +
@@ -2796,7 +2800,7 @@
       "Os nomes aparecem no original, como o filme ou a série é " +
       "conhecido; o nome em português fica no detalhe. " +
       "Sem internet, o app avisa e não inventa título nenhum.</p>" +
-      '<p class="sub" style="margin-top:10px">Bora de Filme 0.0.8 · ' +
+      '<p class="sub" style="margin-top:10px">Bora de Filme 0.0.9 · ' +
       "login só com Google · sem nada de exemplo.</p>";
     return html;
   }
