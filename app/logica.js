@@ -1,0 +1,432 @@
+"use strict";
+/* ============================================================
+   Bora de Filme — lógica pura (sem tela)
+   Pontuação das indicações, filtros, aprendizado com as notas
+   e validações. Fica separado da interface para poder ser
+   testado automaticamente em tests/test-logica.js.
+   ============================================================ */
+(function (global) {
+  var GENEROS = ["Ação", "Animação", "Aventura", "Comédia", "Crime", "Drama",
+    "Documentário", "Família", "Fantasia", "Faroeste", "Ficção científica",
+    "Guerra", "História", "Mistério", "Musical", "Romance", "Suspense",
+    "Terror"];
+  var PLATAFORMAS = ["Netflix", "Prime Video", "Max", "Disney+", "Globoplay",
+    "Apple TV+", "Paramount+", "Crunchyroll", "YouTube"];
+  var HUMORES = [
+    { id: "rir", rotulo: "Quero rir" },
+    { id: "chorar", rotulo: "Quero chorar" },
+    { id: "tensao", rotulo: "Quero tensão" },
+    { id: "relaxar", rotulo: "Quero relaxar" },
+    { id: "pensar", rotulo: "Quero pensar" },
+    { id: "adrenalina", rotulo: "Quero adrenalina" }
+  ];
+  var COMPANHIAS = [
+    { id: "sozinho", rotulo: "Sozinho(a)" },
+    { id: "casal", rotulo: "Em casal" },
+    { id: "familia", rotulo: "Em família" },
+    { id: "amigos", rotulo: "Com amigos" }
+  ];
+  var RESTRICOES = [
+    { id: "sem-terror", rotulo: "Sem terror" },
+    { id: "sem-violencia", rotulo: "Sem violência pesada" },
+    { id: "sem-drama-pesado", rotulo: "Sem drama muito pesado" }
+  ];
+
+  /* Companhia virou lista na 0.0.4 (dá para marcar mais de
+     uma). Dado antigo era uma string só ("casal"): migra
+     para lista de um item sem perder nada. Id fora da lista
+     conhecida é descartado, sem duplicar. */
+  function normalizarCompanhias(valor) {
+    var ids = COMPANHIAS.map(function (c) { return c.id; });
+    var lista = Array.isArray(valor) ? valor
+      : (typeof valor === "string" && valor ? [valor] : []);
+    var out = [];
+    lista.forEach(function (id) {
+      if (ids.indexOf(id) >= 0 && out.indexOf(id) < 0) out.push(id);
+    });
+    return out;
+  }
+
+  /* Onde a pessoa assistiu (0.0.5): escolha única e opcional
+     no fluxo de Já assisti. As opções nascem das plataformas
+     do título; Cinema/Outro/Não lembro sempre existem. O valor
+     salvo é texto curto (nome da plataforma ou uma dessas
+     opções), para continuar válido se o catálogo mudar. */
+  var ONDE_ASSISTIU_FIXAS = ["Cinema", "Outro",
+    "Não lembro / prefiro não dizer"];
+  function sanearOndeAssistiu(valor) {
+    if (typeof valor !== "string") return "";
+    var limpo = valor.replace(/[\u0000-\u001f\u007f<>]/g, " ")
+      .replace(/\s+/g, " ").trim();
+    return limpo.length <= 40 ? limpo : "";
+  }
+  function opcoesOndeAssistiu(titulo, atual) {
+    var out = [];
+    function somar(valor) {
+      var limpo = sanearOndeAssistiu(valor);
+      if (limpo && out.indexOf(limpo) < 0) out.push(limpo);
+    }
+    ((titulo && titulo.plataformas) || []).forEach(somar);
+    ((titulo && titulo.plataformasExtras) || []).forEach(somar);
+    somar(atual);
+    ONDE_ASSISTIU_FIXAS.forEach(somar);
+    return out;
+  }
+  function fraseOndeAssistiu(valor, sujeito) {
+    var onde = sanearOndeAssistiu(valor);
+    if (!onde || onde === "Não lembro / prefiro não dizer") return "";
+    var inicio = sujeito === "" ? "Assistiu"
+      : (sujeito || "Você") + " assistiu";
+    if (onde === "Cinema") return inicio + " no cinema";
+    if (onde === "Outro") return inicio + " em outro lugar";
+    var masculinas = ["Disney+", "Prime Video", "YouTube",
+      "Google Play", "Microsoft Store", "Claro tv+"];
+    var artigo = masculinas.indexOf(onde) >= 0 ? "no" : "na";
+    return inicio + " " + artigo + " " + onde;
+  }
+
+  function rotuloHumor(id) {
+    for (var i = 0; i < HUMORES.length; i++) {
+      if (HUMORES[i].id === id) return HUMORES[i].rotulo;
+    }
+    return id;
+  }
+
+  /* Busca sem se importar com acento, maiúscula nem
+     pontuação: "acao" acha "Ação" e "dune part" acha
+     "Dune: Part Two" (nome original) e "Duna: Parte Dois". */
+  function normalizar(texto) {
+    return String(texto || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  }
+
+  /* Nome conhecido no Brasil (0.0.6, confirmado por Daniel):
+     nao e simplesmente ingles nem sempre o original — e como
+     o filme/serie e conhecido aqui. Regra com dados do TMDB
+     (titulo pt-BR, titulo original, idioma original, tipo):
+       - filme: titulo pt-BR consagrado (Divertida Mente,
+         Esqueceram de Mim);
+       - serie de idioma original ingles: nome original
+         (The Rookie, Friends), salvo excecao consagrada em
+         portugues (Wednesday -> Wandinha);
+       - serie de outro idioma: titulo pt-BR (Round 6;
+         La Casa de Papel quando o pt-BR vem assim);
+       - sem original ou nomes iguais: o nome que houver,
+         sem repetir.
+     O outro nome aparece pequeno no detalhe. A mesma regra
+     vive na funcao catalogo (servidor), que manda
+     tituloConhecido pronto; aqui ela cobre titulo guardado
+     antigo, sem o campo novo. */
+  var SERIES_CONHECIDAS_EM_PORTUGUES = { "wednesday": true };
+  function tituloConhecidoDe(titulo, tituloOriginal, idiomaOriginal, tipo) {
+    var portugues = String(titulo || "").trim();
+    var original = String(tituloOriginal || "").trim();
+    if (!original) return portugues;
+    if (!portugues) return original;
+    if (original.toLowerCase() === portugues.toLowerCase()) {
+      return portugues;
+    }
+    if (tipo !== "serie") return portugues;
+    var idioma = String(idiomaOriginal || "").trim().toLowerCase();
+    if (idioma === "en" &&
+        !SERIES_CONHECIDAS_EM_PORTUGUES[normalizar(original)]) {
+      return original;
+    }
+    if (idioma) return portugues;
+    /* Sem idioma (dado guardado antigo): serie segue o
+       comportamento anterior (original) ate o servidor
+       atualizar o titulo com tituloConhecido. */
+    return original;
+  }
+
+  function porId(catalogo, id) {
+    for (var i = 0; i < catalogo.length; i++) {
+      if (catalogo[i].id === id) return catalogo[i];
+    }
+    return null;
+  }
+
+  // Faixas de duração (em série vale a duração do episódio).
+  function faixaDuracao(minutos) {
+    if (!minutos) return ""; // duração desconhecida (catálogo real)
+    if (minutos <= 100) return "rapidinho";
+    if (minutos <= 140) return "normal";
+    return "maratona";
+  }
+  function rotuloDuracao(titulo) {
+    if (!titulo.minutos) {
+      return titulo.detalhe || "duração a confirmar";
+    }
+    if (titulo.tipo === "serie") {
+      return "episódios de ~" + titulo.minutos + " min" +
+        (titulo.detalhe ? " · " + titulo.detalhe : "");
+    }
+    var h = Math.floor(titulo.minutos / 60);
+    var m = titulo.minutos % 60;
+    if (h === 0) return m + " min";
+    return h + "h" + (m ? " " + (m < 10 ? "0" : "") + m + "min" : "");
+  }
+
+  function violaRestricao(titulo, restricoes) {
+    restricoes = restricoes || [];
+    if (restricoes.indexOf("sem-terror") >= 0 &&
+        (titulo.generos || []).indexOf("Terror") >= 0) return "sem-terror";
+    if (restricoes.indexOf("sem-violencia") >= 0 &&
+        (titulo.avisos || []).indexOf("violencia") >= 0) return "sem-violencia";
+    if (restricoes.indexOf("sem-drama-pesado") >= 0 &&
+        (titulo.avisos || []).indexOf("pesado") >= 0) return "sem-drama-pesado";
+    return null;
+  }
+
+  /* Aprendizado com as notas: cada gênero ganha ou perde pontos
+     conforme as notas que a pessoa deu (5 estrelas aproxima,
+     1 estrela afasta), favoritos e "quero assistir" também contam. */
+  function afinidadeGeneros(catalogo, listas) {
+    var afinidade = {};
+    function somar(titulo, pontos) {
+      if (!titulo) return;
+      (titulo.generos || []).forEach(function (g) {
+        afinidade[g] = (afinidade[g] || 0) + pontos;
+      });
+    }
+    var assistidos = (listas && listas.assistidos) || {};
+    Object.keys(assistidos).forEach(function (id) {
+      var estrelas = assistidos[id] && assistidos[id].estrelas;
+      if (!estrelas) return;
+      // 5 -> +6, 4 -> +3, 3 -> 0, 2 -> -3, 1 -> -6
+      somar(porId(catalogo, id), (estrelas - 3) * 3);
+    });
+    ((listas && listas.favoritos) || []).forEach(function (id) {
+      somar(porId(catalogo, id), 4);
+    });
+    ((listas && listas.quero) || []).forEach(function (id) {
+      somar(porId(catalogo, id), 2);
+    });
+    return afinidade;
+  }
+
+  /* Pontua um título para a pessoa e explica o porquê em
+     linguagem simples. Restrição violada derruba a pontuação. */
+  function pontuar(titulo, perfil, listas, humor, afinidade) {
+    perfil = perfil || {};
+    listas = listas || {};
+    afinidade = afinidade || {};
+    var pontos = titulo.nota || 0; // nota geral entra como base (0 a 10)
+    var motivos = [];
+
+    var generosFavoritos = perfil.generos || [];
+    var generosQueCombinam = (titulo.generos || []).filter(function (g) {
+      return generosFavoritos.indexOf(g) >= 0;
+    });
+    if (generosQueCombinam.length) {
+      pontos += generosQueCombinam.length * 6;
+      motivos.push("combina com seu gosto por " +
+        generosQueCombinam.join(" e ").toLowerCase());
+    }
+
+    if (humor && (titulo.humores || []).indexOf(humor) >= 0) {
+      pontos += 9;
+      motivos.push("é do clima que você pediu agora");
+    }
+
+    var assinadas = perfil.plataformas || [];
+    var ondeAssina = (titulo.plataformas || []).filter(function (p) {
+      return assinadas.indexOf(p) >= 0;
+    });
+    if (ondeAssina.length) {
+      pontos += 7;
+      motivos.push("está numa plataforma que você assina (" + ondeAssina[0] + ")");
+    } else if (assinadas.length) {
+      pontos -= 4;
+    }
+
+    // aprendizado com notas/favoritos/quero assistir
+    var aprendido = 0;
+    (titulo.generos || []).forEach(function (g) { aprendido += afinidade[g] || 0; });
+    if (aprendido !== 0) {
+      pontos += Math.max(-12, Math.min(12, aprendido));
+      if (aprendido >= 6) {
+        motivos.push("parece com títulos que você avaliou bem");
+      } else if (aprendido <= -6) {
+        motivos.push("é de um estilo que você avaliou mal antes");
+      }
+    }
+
+    /* Todas as companhias marcadas contam (0.0.4): quem vê em
+       casal E em família recebe os dois empurrões quando o
+       título combina com os dois jeitos. */
+    var companhias = normalizarCompanhias(perfil.companhia);
+    var generosTitulo = titulo.generos || [];
+    if (companhias.indexOf("familia") >= 0 &&
+        generosTitulo.indexOf("Família") >= 0) {
+      pontos += 4;
+      motivos.push("funciona bem para ver em família");
+    }
+    if (companhias.indexOf("casal") >= 0 &&
+        generosTitulo.indexOf("Romance") >= 0) {
+      pontos += 3;
+      motivos.push("bom para ver em casal");
+    }
+    if (companhias.indexOf("amigos") >= 0 &&
+        (generosTitulo.indexOf("Comédia") >= 0 ||
+         generosTitulo.indexOf("Ação") >= 0)) {
+      pontos += 3;
+      motivos.push("combina com uma sessão com amigos");
+    }
+    if (companhias.indexOf("sozinho") >= 0 &&
+        (generosTitulo.indexOf("Drama") >= 0 ||
+         generosTitulo.indexOf("Suspense") >= 0)) {
+      pontos += 2;
+      motivos.push("bom para ver sozinho(a), no seu ritmo");
+    }
+
+    if ((listas.quero || []).indexOf(titulo.id) >= 0) {
+      motivos.push("já está na sua lista de quero assistir");
+    }
+
+    var violacao = violaRestricao(titulo, perfil.restricoes);
+    if (violacao) {
+      pontos -= 60;
+      motivos = ["fora das suas restrições"];
+    }
+
+    if (!motivos.length) {
+      motivos.push((titulo.nota || 0) >= 8.5
+        ? "é muito bem avaliado"
+        : "pode ser uma boa descoberta");
+    }
+    return { titulo: titulo, pontos: pontos, motivos: motivos };
+  }
+
+  /* Indicações ordenadas. Quem já assistiu sai da lista (e a nota
+     que deu continua ensinando). Restrições tiram o título da frente. */
+  function recomendar(catalogo, perfil, listas, humor, limite,
+                      catalogoAfinidade) {
+    listas = listas || {};
+    var assistidos = listas.assistidos || {};
+    /* A afinidade aprende com todos os títulos reais já
+       conhecidos neste aparelho (listas e notas antigas),
+       mesmo quando as indicações vêm de uma lista nova. */
+    var afinidade = afinidadeGeneros(catalogoAfinidade || catalogo, listas);
+    var resultado = catalogo
+      .filter(function (titulo) { return !assistidos[titulo.id]; })
+      .map(function (titulo) {
+        return pontuar(titulo, perfil, listas, humor, afinidade);
+      })
+      .filter(function (item) { return item.pontos > -20; })
+      .sort(function (a, b) {
+        if (b.pontos !== a.pontos) return b.pontos - a.pontos;
+        return (b.titulo.nota || 0) - (a.titulo.nota || 0);
+      });
+    return limite ? resultado.slice(0, limite) : resultado;
+  }
+
+  /* Separa as indicações já ordenadas em filmes e séries
+     (0.0.4), mantendo a ordem por gosto dentro de cada grupo. */
+  function separarIndicacoes(itens) {
+    var filmes = [], series = [];
+    (itens || []).forEach(function (item) {
+      if (!item || !item.titulo) return;
+      if (item.titulo.tipo === "serie") series.push(item);
+      else filmes.push(item);
+    });
+    return { filmes: filmes, series: series };
+  }
+
+  /* Filtros da aba Buscar. Campo vazio = sem filtro naquele item. */
+  function filtrar(catalogo, filtros, perfil) {
+    filtros = filtros || {};
+    var busca = normalizar(filtros.busca);
+    return catalogo.filter(function (titulo) {
+      if (busca && normalizar(titulo.titulo).indexOf(busca) < 0 &&
+          normalizar(titulo.tituloOriginal).indexOf(busca) < 0 &&
+          normalizar(titulo.tituloConhecido).indexOf(busca) < 0) {
+        return false;
+      }
+      if (filtros.tipo && titulo.tipo !== filtros.tipo) return false;
+      if (filtros.genero && (titulo.generos || []).indexOf(filtros.genero) < 0) return false;
+      if (filtros.humor && (titulo.humores || []).indexOf(filtros.humor) < 0) return false;
+      if (filtros.duracao && faixaDuracao(titulo.minutos) !== filtros.duracao) return false;
+      if (filtros.notaMinima && (!titulo.nota || titulo.nota < Number(filtros.notaMinima))) return false;
+      if (filtros.ano && !titulo.ano) return false;
+      if (filtros.ano === "recentes" && titulo.ano < 2020) return false;
+      if (filtros.ano === "2010" && (titulo.ano < 2010 || titulo.ano > 2019)) return false;
+      if (filtros.ano === "2000" && (titulo.ano < 2000 || titulo.ano > 2009)) return false;
+      if (filtros.ano === "classicos" && titulo.ano >= 2000) return false;
+      if (filtros.plataforma === "minhas") {
+        var assinadas = (perfil && perfil.plataformas) || [];
+        var tem = (titulo.plataformas || []).some(function (p) {
+          return assinadas.indexOf(p) >= 0;
+        });
+        if (!tem) return false;
+      } else if (filtros.plataforma) {
+        if ((titulo.plataformas || []).indexOf(filtros.plataforma) < 0) return false;
+      }
+      return true;
+    }).sort(function (a, b) { return (b.nota || 0) - (a.nota || 0); });
+  }
+
+  /* Validações de formulário — devolvem a mensagem de erro em
+     português simples, ou "" quando está tudo certo. */
+  function validarSessao(dados, hojeISO) {
+    dados = dados || {};
+    if (!dados.tituloId) return "Escolha o filme ou a série da sessão.";
+    if (!dados.data) return "Escolha o dia da sessão.";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dados.data)) return "O dia da sessão não parece válido.";
+    if (hojeISO && dados.data < hojeISO) return "O dia da sessão já passou. Escolha um dia de hoje em diante.";
+    if (!dados.hora) return "Escolha a hora da sessão.";
+    if (!/^\d{2}:\d{2}$/.test(dados.hora)) return "A hora da sessão não parece válida.";
+    if (!dados.amigos || !dados.amigos.length) {
+      return "Convide pelo menos um amigo para a sessão.";
+    }
+    return "";
+  }
+
+  function validarAvaliacao(estrelas, comentario) {
+    if (!estrelas || estrelas < 1 || estrelas > 5) {
+      return "Toque nas estrelas para dar sua nota de 1 a 5.";
+    }
+    if (comentario && comentario.length > 140) {
+      return "O comentário pode ter no máximo 140 letras.";
+    }
+    return "";
+  }
+
+  function validarIndicacao(amigoId, recado) {
+    if (!amigoId) return "Escolha para qual amigo você quer indicar.";
+    if (recado && recado.length > 140) {
+      return "O recado pode ter no máximo 140 letras.";
+    }
+    return "";
+  }
+
+  function validarMensagem(texto) {
+    if (!texto || !texto.trim()) return "Escreva uma mensagem antes de enviar.";
+    if (texto.length > 500) return "A mensagem pode ter no máximo 500 letras.";
+    return "";
+  }
+
+  var api = {
+    GENEROS: GENEROS, PLATAFORMAS: PLATAFORMAS, HUMORES: HUMORES,
+    COMPANHIAS: COMPANHIAS, RESTRICOES: RESTRICOES,
+    rotuloHumor: rotuloHumor, normalizarCompanhias: normalizarCompanhias,
+    ONDE_ASSISTIU_FIXAS: ONDE_ASSISTIU_FIXAS,
+    sanearOndeAssistiu: sanearOndeAssistiu,
+    opcoesOndeAssistiu: opcoesOndeAssistiu,
+    fraseOndeAssistiu: fraseOndeAssistiu,
+    normalizar: normalizar, tituloConhecidoDe: tituloConhecidoDe,
+    porId: porId,
+    faixaDuracao: faixaDuracao, rotuloDuracao: rotuloDuracao,
+    violaRestricao: violaRestricao, afinidadeGeneros: afinidadeGeneros,
+    pontuar: pontuar, recomendar: recomendar,
+    separarIndicacoes: separarIndicacoes, filtrar: filtrar,
+    validarSessao: validarSessao, validarAvaliacao: validarAvaliacao,
+    validarIndicacao: validarIndicacao, validarMensagem: validarMensagem
+  };
+  global.BFLogica = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);
