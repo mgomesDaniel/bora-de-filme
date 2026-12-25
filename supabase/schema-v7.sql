@@ -366,6 +366,92 @@ begin
   end loop;
 end $$;
 
+-- Re-garantia de ordem: TODAS as colunas do app (sender_id,
+-- author_id, recipient_id, other_id, reported_id, title_id
+-- etc.) existem antes desta seção referenciá-las.
+alter table public.profiles
+  add column if not exists id uuid,
+  add column if not exists display_name text not null default 'Cinéfilo',
+  add column if not exists avatar_url text not null default '',
+  add column if not exists taste jsonb not null default '{}'::jsonb,
+  add column if not exists invisible boolean not null default false,
+  add column if not exists is_private boolean not null default false,
+  add column if not exists last_seen_at timestamptz,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.user_titles
+  add column if not exists user_id uuid,
+  add column if not exists title_id text,
+  add column if not exists status text,
+  add column if not exists rating int,
+  add column if not exists comment text,
+  add column if not exists favorite boolean not null default false,
+  add column if not exists watched_on text,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.follows
+  add column if not exists follower_id uuid,
+  add column if not exists following_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.recommendations
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists sender_id uuid,
+  add column if not exists recipient_id uuid,
+  add column if not exists title_id text,
+  add column if not exists message text not null default '',
+  add column if not exists read_at timestamptz,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.watch_sessions
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists host_id uuid,
+  add column if not exists title_id text,
+  add column if not exists note text not null default '',
+  add column if not exists starts_at timestamptz,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.session_members
+  add column if not exists session_id uuid,
+  add column if not exists user_id uuid,
+  add column if not exists status text not null default 'invited',
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.session_messages
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists session_id uuid,
+  add column if not exists sender_id uuid,
+  add column if not exists body text not null default '',
+  add column if not exists created_at timestamptz not null default now();
+alter table public.private_contacts
+  add column if not exists user_id uuid,
+  add column if not exists whatsapp text not null default '',
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.whatsapp_consents
+  add column if not exists owner_id uuid,
+  add column if not exists other_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.blocks
+  add column if not exists blocker_id uuid,
+  add column if not exists blocked_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.reports
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists reporter_id uuid,
+  add column if not exists reported_id uuid,
+  add column if not exists reason text not null default '',
+  add column if not exists created_at timestamptz not null default now();
+alter table public.title_comments
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists title_id text,
+  add column if not exists author_id uuid,
+  add column if not exists body text not null default '',
+  add column if not exists spoiler boolean not null default false,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.catalog_cache
+  add column if not exists chave text,
+  add column if not exists payload jsonb not null default '{}'::jsonb,
+  add column if not exists atualizado_em timestamptz not null default now();
+
 -- ---------- 5. Funções auxiliares (só colunas do app) ----------
 create or replace function public.bf_are_mutual_follows(a uuid, b uuid)
 returns boolean language sql stable security definer
@@ -432,6 +518,92 @@ drop trigger if exists bf_profiles_sync_privacy on public.profiles;
 create trigger bf_profiles_sync_privacy
   before insert or update on public.profiles
   for each row execute function public.bf_profiles_sync_privacy();
+
+-- Re-garantia de ordem: TODAS as colunas do app (sender_id,
+-- author_id, recipient_id, other_id, reported_id, title_id
+-- etc.) existem antes desta seção referenciá-las.
+alter table public.profiles
+  add column if not exists id uuid,
+  add column if not exists display_name text not null default 'Cinéfilo',
+  add column if not exists avatar_url text not null default '',
+  add column if not exists taste jsonb not null default '{}'::jsonb,
+  add column if not exists invisible boolean not null default false,
+  add column if not exists is_private boolean not null default false,
+  add column if not exists last_seen_at timestamptz,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.user_titles
+  add column if not exists user_id uuid,
+  add column if not exists title_id text,
+  add column if not exists status text,
+  add column if not exists rating int,
+  add column if not exists comment text,
+  add column if not exists favorite boolean not null default false,
+  add column if not exists watched_on text,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.follows
+  add column if not exists follower_id uuid,
+  add column if not exists following_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.recommendations
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists sender_id uuid,
+  add column if not exists recipient_id uuid,
+  add column if not exists title_id text,
+  add column if not exists message text not null default '',
+  add column if not exists read_at timestamptz,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.watch_sessions
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists host_id uuid,
+  add column if not exists title_id text,
+  add column if not exists note text not null default '',
+  add column if not exists starts_at timestamptz,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.session_members
+  add column if not exists session_id uuid,
+  add column if not exists user_id uuid,
+  add column if not exists status text not null default 'invited',
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.session_messages
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists session_id uuid,
+  add column if not exists sender_id uuid,
+  add column if not exists body text not null default '',
+  add column if not exists created_at timestamptz not null default now();
+alter table public.private_contacts
+  add column if not exists user_id uuid,
+  add column if not exists whatsapp text not null default '',
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.whatsapp_consents
+  add column if not exists owner_id uuid,
+  add column if not exists other_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.blocks
+  add column if not exists blocker_id uuid,
+  add column if not exists blocked_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.reports
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists reporter_id uuid,
+  add column if not exists reported_id uuid,
+  add column if not exists reason text not null default '',
+  add column if not exists created_at timestamptz not null default now();
+alter table public.title_comments
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists title_id text,
+  add column if not exists author_id uuid,
+  add column if not exists body text not null default '',
+  add column if not exists spoiler boolean not null default false,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.catalog_cache
+  add column if not exists chave text,
+  add column if not exists payload jsonb not null default '{}'::jsonb,
+  add column if not exists atualizado_em timestamptz not null default now();
 
 -- ---------- 6. Espelhos de coluna antiga (só se existir) ----------
 -- Cada função de espelho é MONTADA em tempo de aplicação:
@@ -784,6 +956,92 @@ revoke execute on function public.bf_set_updated_at() from public, anon;
 revoke execute on function public.bf_on_block() from public, anon;
 revoke execute on function public.bf_title_comment_rate_limit() from public, anon;
 
+-- Re-garantia de ordem: TODAS as colunas do app (sender_id,
+-- author_id, recipient_id, other_id, reported_id, title_id
+-- etc.) existem antes desta seção referenciá-las.
+alter table public.profiles
+  add column if not exists id uuid,
+  add column if not exists display_name text not null default 'Cinéfilo',
+  add column if not exists avatar_url text not null default '',
+  add column if not exists taste jsonb not null default '{}'::jsonb,
+  add column if not exists invisible boolean not null default false,
+  add column if not exists is_private boolean not null default false,
+  add column if not exists last_seen_at timestamptz,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.user_titles
+  add column if not exists user_id uuid,
+  add column if not exists title_id text,
+  add column if not exists status text,
+  add column if not exists rating int,
+  add column if not exists comment text,
+  add column if not exists favorite boolean not null default false,
+  add column if not exists watched_on text,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.follows
+  add column if not exists follower_id uuid,
+  add column if not exists following_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.recommendations
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists sender_id uuid,
+  add column if not exists recipient_id uuid,
+  add column if not exists title_id text,
+  add column if not exists message text not null default '',
+  add column if not exists read_at timestamptz,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.watch_sessions
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists host_id uuid,
+  add column if not exists title_id text,
+  add column if not exists note text not null default '',
+  add column if not exists starts_at timestamptz,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.session_members
+  add column if not exists session_id uuid,
+  add column if not exists user_id uuid,
+  add column if not exists status text not null default 'invited',
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.session_messages
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists session_id uuid,
+  add column if not exists sender_id uuid,
+  add column if not exists body text not null default '',
+  add column if not exists created_at timestamptz not null default now();
+alter table public.private_contacts
+  add column if not exists user_id uuid,
+  add column if not exists whatsapp text not null default '',
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.whatsapp_consents
+  add column if not exists owner_id uuid,
+  add column if not exists other_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.blocks
+  add column if not exists blocker_id uuid,
+  add column if not exists blocked_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.reports
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists reporter_id uuid,
+  add column if not exists reported_id uuid,
+  add column if not exists reason text not null default '',
+  add column if not exists created_at timestamptz not null default now();
+alter table public.title_comments
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists title_id text,
+  add column if not exists author_id uuid,
+  add column if not exists body text not null default '',
+  add column if not exists spoiler boolean not null default false,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.catalog_cache
+  add column if not exists chave text,
+  add column if not exists payload jsonb not null default '{}'::jsonb,
+  add column if not exists atualizado_em timestamptz not null default now();
+
 -- ---------- 7. Backfill (só quando a coluna antiga existe) ----------
 -- NULL antigo em coluna do app vira o default esperado.
 update public.profiles set
@@ -1050,6 +1308,92 @@ drop trigger if exists bf_criar_perfil_auth on auth.users;
 create trigger bf_criar_perfil_auth after insert on auth.users
   for each row execute function public.bf_criar_perfil_auth();
 
+-- Re-garantia de ordem: TODAS as colunas do app (sender_id,
+-- author_id, recipient_id, other_id, reported_id, title_id
+-- etc.) existem antes desta seção referenciá-las.
+alter table public.profiles
+  add column if not exists id uuid,
+  add column if not exists display_name text not null default 'Cinéfilo',
+  add column if not exists avatar_url text not null default '',
+  add column if not exists taste jsonb not null default '{}'::jsonb,
+  add column if not exists invisible boolean not null default false,
+  add column if not exists is_private boolean not null default false,
+  add column if not exists last_seen_at timestamptz,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.user_titles
+  add column if not exists user_id uuid,
+  add column if not exists title_id text,
+  add column if not exists status text,
+  add column if not exists rating int,
+  add column if not exists comment text,
+  add column if not exists favorite boolean not null default false,
+  add column if not exists watched_on text,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.follows
+  add column if not exists follower_id uuid,
+  add column if not exists following_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.recommendations
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists sender_id uuid,
+  add column if not exists recipient_id uuid,
+  add column if not exists title_id text,
+  add column if not exists message text not null default '',
+  add column if not exists read_at timestamptz,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.watch_sessions
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists host_id uuid,
+  add column if not exists title_id text,
+  add column if not exists note text not null default '',
+  add column if not exists starts_at timestamptz,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.session_members
+  add column if not exists session_id uuid,
+  add column if not exists user_id uuid,
+  add column if not exists status text not null default 'invited',
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.session_messages
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists session_id uuid,
+  add column if not exists sender_id uuid,
+  add column if not exists body text not null default '',
+  add column if not exists created_at timestamptz not null default now();
+alter table public.private_contacts
+  add column if not exists user_id uuid,
+  add column if not exists whatsapp text not null default '',
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.whatsapp_consents
+  add column if not exists owner_id uuid,
+  add column if not exists other_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.blocks
+  add column if not exists blocker_id uuid,
+  add column if not exists blocked_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.reports
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists reporter_id uuid,
+  add column if not exists reported_id uuid,
+  add column if not exists reason text not null default '',
+  add column if not exists created_at timestamptz not null default now();
+alter table public.title_comments
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists title_id text,
+  add column if not exists author_id uuid,
+  add column if not exists body text not null default '',
+  add column if not exists spoiler boolean not null default false,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.catalog_cache
+  add column if not exists chave text,
+  add column if not exists payload jsonb not null default '{}'::jsonb,
+  add column if not exists atualizado_em timestamptz not null default now();
+
 -- ---------- 8. Unicidades (só sem duplicidade) ----------
 -- O PostgREST usa on_conflict em profiles(id),
 -- user_titles(user_id,title_id) e private_contacts(user_id).
@@ -1099,6 +1443,92 @@ create index if not exists bf_recommendations_recipient_idx
   on public.recommendations(recipient_id, created_at desc);
 create index if not exists bf_session_messages_session_idx
   on public.session_messages(session_id, created_at);
+
+-- Re-garantia de ordem: TODAS as colunas do app (sender_id,
+-- author_id, recipient_id, other_id, reported_id, title_id
+-- etc.) existem antes desta seção referenciá-las.
+alter table public.profiles
+  add column if not exists id uuid,
+  add column if not exists display_name text not null default 'Cinéfilo',
+  add column if not exists avatar_url text not null default '',
+  add column if not exists taste jsonb not null default '{}'::jsonb,
+  add column if not exists invisible boolean not null default false,
+  add column if not exists is_private boolean not null default false,
+  add column if not exists last_seen_at timestamptz,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.user_titles
+  add column if not exists user_id uuid,
+  add column if not exists title_id text,
+  add column if not exists status text,
+  add column if not exists rating int,
+  add column if not exists comment text,
+  add column if not exists favorite boolean not null default false,
+  add column if not exists watched_on text,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.follows
+  add column if not exists follower_id uuid,
+  add column if not exists following_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.recommendations
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists sender_id uuid,
+  add column if not exists recipient_id uuid,
+  add column if not exists title_id text,
+  add column if not exists message text not null default '',
+  add column if not exists read_at timestamptz,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.watch_sessions
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists host_id uuid,
+  add column if not exists title_id text,
+  add column if not exists note text not null default '',
+  add column if not exists starts_at timestamptz,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.session_members
+  add column if not exists session_id uuid,
+  add column if not exists user_id uuid,
+  add column if not exists status text not null default 'invited',
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.session_messages
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists session_id uuid,
+  add column if not exists sender_id uuid,
+  add column if not exists body text not null default '',
+  add column if not exists created_at timestamptz not null default now();
+alter table public.private_contacts
+  add column if not exists user_id uuid,
+  add column if not exists whatsapp text not null default '',
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.whatsapp_consents
+  add column if not exists owner_id uuid,
+  add column if not exists other_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.blocks
+  add column if not exists blocker_id uuid,
+  add column if not exists blocked_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.reports
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists reporter_id uuid,
+  add column if not exists reported_id uuid,
+  add column if not exists reason text not null default '',
+  add column if not exists created_at timestamptz not null default now();
+alter table public.title_comments
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists title_id text,
+  add column if not exists author_id uuid,
+  add column if not exists body text not null default '',
+  add column if not exists spoiler boolean not null default false,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.catalog_cache
+  add column if not exists chave text,
+  add column if not exists payload jsonb not null default '{}'::jsonb,
+  add column if not exists atualizado_em timestamptz not null default now();
 
 -- ---------- 9. FKs que faltarem (condicionais) ----------
 -- Só cria FK se os tipos conferem, se a coluna referenciada
@@ -1235,6 +1665,92 @@ revoke all on function public.bf_buscar_por_nome(text) from public, anon;
 revoke all on function public.bf_buscar_por_email(text) from public, anon;
 grant execute on function public.bf_buscar_por_nome(text) to authenticated;
 grant execute on function public.bf_buscar_por_email(text) to authenticated;
+
+-- Re-garantia de ordem: TODAS as colunas do app (sender_id,
+-- author_id, recipient_id, other_id, reported_id, title_id
+-- etc.) existem antes desta seção referenciá-las.
+alter table public.profiles
+  add column if not exists id uuid,
+  add column if not exists display_name text not null default 'Cinéfilo',
+  add column if not exists avatar_url text not null default '',
+  add column if not exists taste jsonb not null default '{}'::jsonb,
+  add column if not exists invisible boolean not null default false,
+  add column if not exists is_private boolean not null default false,
+  add column if not exists last_seen_at timestamptz,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.user_titles
+  add column if not exists user_id uuid,
+  add column if not exists title_id text,
+  add column if not exists status text,
+  add column if not exists rating int,
+  add column if not exists comment text,
+  add column if not exists favorite boolean not null default false,
+  add column if not exists watched_on text,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.follows
+  add column if not exists follower_id uuid,
+  add column if not exists following_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.recommendations
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists sender_id uuid,
+  add column if not exists recipient_id uuid,
+  add column if not exists title_id text,
+  add column if not exists message text not null default '',
+  add column if not exists read_at timestamptz,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.watch_sessions
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists host_id uuid,
+  add column if not exists title_id text,
+  add column if not exists note text not null default '',
+  add column if not exists starts_at timestamptz,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.session_members
+  add column if not exists session_id uuid,
+  add column if not exists user_id uuid,
+  add column if not exists status text not null default 'invited',
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.session_messages
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists session_id uuid,
+  add column if not exists sender_id uuid,
+  add column if not exists body text not null default '',
+  add column if not exists created_at timestamptz not null default now();
+alter table public.private_contacts
+  add column if not exists user_id uuid,
+  add column if not exists whatsapp text not null default '',
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.whatsapp_consents
+  add column if not exists owner_id uuid,
+  add column if not exists other_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.blocks
+  add column if not exists blocker_id uuid,
+  add column if not exists blocked_id uuid,
+  add column if not exists created_at timestamptz not null default now();
+alter table public.reports
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists reporter_id uuid,
+  add column if not exists reported_id uuid,
+  add column if not exists reason text not null default '',
+  add column if not exists created_at timestamptz not null default now();
+alter table public.title_comments
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists title_id text,
+  add column if not exists author_id uuid,
+  add column if not exists body text not null default '',
+  add column if not exists spoiler boolean not null default false,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+alter table public.catalog_cache
+  add column if not exists chave text,
+  add column if not exists payload jsonb not null default '{}'::jsonb,
+  add column if not exists atualizado_em timestamptz not null default now();
 
 -- ---------- 11. RLS: substituir policies antigas ----------
 -- Policy antiga desconhecida pode bloquear o app; todas as
