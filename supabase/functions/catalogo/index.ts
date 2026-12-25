@@ -128,7 +128,7 @@ function chaveCache(params, hojeISO) {
   const base = params.tipo === "lancamentos"
     ? Object.assign({}, params, { dia: hojeISO })
     : params;
-  return "catalogo:v3:" + JSON.stringify(base);
+  return "catalogo:v4:" + JSON.stringify(base);
 }
 
 /* ---------- TMDB -> modelo do app ---------- */
@@ -168,6 +168,36 @@ function imagem(caminho, tamanho) {
     : "";
 }
 
+/* Nome conhecido no Brasil (0.0.6, confirmado por Daniel):
+   nao e simplesmente ingles nem sempre o original — e como
+   o filme/serie e conhecido aqui. Regra com dados do TMDB
+   (titulo pt-BR, titulo original, idioma original, tipo):
+     - filme: titulo pt-BR consagrado (Divertida Mente,
+       Esqueceram de Mim);
+     - serie de idioma original ingles: nome original
+       (The Rookie, Friends), salvo excecao consagrada em
+       portugues (Wednesday -> Wandinha);
+     - serie de outro idioma: titulo pt-BR (Round 6;
+       La Casa de Papel quando o pt-BR vem assim);
+     - sem original ou nomes iguais: o nome que houver.
+   O outro nome vai em titulo/tituloOriginal e aparece
+   pequeno no detalhe. Mesma regra em app/assets/logica.js. */
+const SERIES_CONHECIDAS_EM_PORTUGUES = { "wednesday": true };
+function tituloConhecidoDe(titulo, tituloOriginal, idiomaOriginal, tipo) {
+  const portugues = String(titulo || "").trim();
+  const original = String(tituloOriginal || "").trim();
+  if (!original) return portugues;
+  if (!portugues) return original;
+  if (original.toLowerCase() === portugues.toLowerCase()) return portugues;
+  if (tipo !== "serie") return portugues;
+  const idioma = String(idiomaOriginal || "").trim().toLowerCase();
+  if (idioma === "en" &&
+      !SERIES_CONHECIDAS_EM_PORTUGUES[original.toLowerCase()]) {
+    return original;
+  }
+  return portugues;
+}
+
 function mapearTitulo(bruto, midiaForcada) {
   if (!bruto || typeof bruto !== "object") return null;
   const midia = midiaForcada ||
@@ -180,11 +210,17 @@ function mapearTitulo(bruto, midiaForcada) {
   // Nome original (0.0.6): original_title no filme,
   // original_name na série. Igual ao nome em português não
   // repete: vai vazio e o app mostra só um nome.
-  let tituloOriginal = String(
+  // tituloConhecido é o nome principal (conhecido no Brasil).
+  const originalBruto = String(
     bruto.original_title || bruto.original_name || "").trim().slice(0, 160);
+  let tituloOriginal = originalBruto;
   if (tituloOriginal.toLowerCase() === titulo.toLowerCase()) {
     tituloOriginal = "";
   }
+  const idiomaOriginal = String(bruto.original_language || "")
+    .trim().toLowerCase().slice(0, 8);
+  const tituloConhecido = tituloConhecidoDe(
+    titulo, originalBruto, idiomaOriginal, midia);
   const data = String(bruto.release_date || bruto.first_air_date || "");
   const generos = generosDe(bruto);
   let minutos = 0;
@@ -205,6 +241,8 @@ function mapearTitulo(bruto, midiaForcada) {
     id: "tmdb-" + midia + "-" + tmdbId,
     titulo,
     tituloOriginal,
+    tituloConhecido,
+    idiomaOriginal,
     tipo: midia,
     ano: /^\d{4}/.test(data) ? Number(data.slice(0, 4)) : 0,
     minutos: Math.max(0, Math.min(2000, Math.round(minutos))),
