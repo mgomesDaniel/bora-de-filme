@@ -9,6 +9,8 @@
 //
 // Endpoints (GET, via query ?tipo=...):
 //   recomendados  discover filme+série nos provedores assinados
+//                 (listas já vêm com plataformas/plataformasExtras
+//                 do Brasil, para o cartão mostrar onde assistir)
 //   busca         search/multi por termo
 //   lancamentos   em cartaz, estreias no cinema e chegando nos
 //                 streamings (datas conhecidas pela fonte)
@@ -125,7 +127,7 @@ function chaveCache(params, hojeISO) {
   const base = params.tipo === "lancamentos"
     ? Object.assign({}, params, { dia: hojeISO })
     : params;
-  return "catalogo:" + JSON.stringify(base);
+  return "catalogo:v2:" + JSON.stringify(base);
 }
 
 /* ---------- TMDB -> modelo do app ---------- */
@@ -268,17 +270,56 @@ async function tmdbGet(caminho, query, chave) {
   }
 }
 
-async function enriquecerProvedores(titulos, chave, limite) {
+/* Preenche plataformas/plataformasExtras de cada título da
+   lista (0.04: o cartão mostra "Onde assistir: Netflix ·
+   Prime Video" sem abrir o detalhe). Consultas em paralelo
+   com limite de simultâneas, título repetido consulta uma
+   vez só e falha num título não derruba a lista: ele segue
+   sem plataformas (nunca inventadas). O resultado entra no
+   cache de 24h junto com a lista. buscador é injetável para
+   os testes; no ar é o tmdbGet. */
+const PROVEDORES_SIMULTANEOS = 8;
+async function enriquecerProvedores(titulos, chave, limite, buscador) {
+  const buscar = buscador || tmdbGet;
   const alvo = titulos.slice(0, limite);
-  await Promise.all(alvo.map(async (titulo) => {
-    try {
-      const caminho = (titulo._midia === "serie" ? "/tv/" : "/movie/") +
-        titulo._tmdbId + "/watch/providers";
-      aplicarOndeAssistir(titulo, await tmdbGet(caminho, {}, chave));
-    } catch (_e) {
-      // Sem onde assistir confirmado: fica vazio, nunca inventado.
+  const unicos = [];
+  const vistos = new Set();
+  for (const titulo of alvo) {
+    const chaveTitulo = titulo._midia + "-" + titulo._tmdbId;
+    if (!vistos.has(chaveTitulo)) {
+      vistos.add(chaveTitulo);
+      unicos.push(titulo);
     }
-  }));
+  }
+  let proximo = 0;
+  async function trabalhador() {
+    while (proximo < unicos.length) {
+      const titulo = unicos[proximo++];
+      try {
+        const caminho = (titulo._midia === "serie" ? "/tv/" : "/movie/") +
+          titulo._tmdbId + "/watch/providers";
+        aplicarOndeAssistir(titulo, await buscar(caminho, {}, chave));
+      } catch (_e) {
+        // Sem onde assistir confirmado: fica vazio, nunca inventado.
+      }
+    }
+  }
+  const trabalhadores = [];
+  const quantos = Math.min(PROVEDORES_SIMULTANEOS, unicos.length);
+  for (let i = 0; i < quantos; i++) trabalhadores.push(trabalhador());
+  await Promise.all(trabalhadores);
+  // Repetidos recebem o mesmo onde assistir do consultado.
+  const porChave = {};
+  for (const titulo of unicos) {
+    porChave[titulo._midia + "-" + titulo._tmdbId] = titulo;
+  }
+  for (const titulo of alvo) {
+    const fonte = porChave[titulo._midia + "-" + titulo._tmdbId];
+    if (fonte && fonte !== titulo) {
+      titulo.plataformas = fonte.plataformas.slice();
+      titulo.plataformasExtras = fonte.plataformasExtras.slice();
+    }
+  }
   return titulos;
 }
 
@@ -452,6 +493,8 @@ async function buscarLancamentos(params, chave, hoje) {
     .filter((t) => t.estreia && t.estreia >= hojeISO)
     .sort((a, b) => a.estreia < b.estreia ? -1 : 1);
   chegando = await enriquecerProvedores(chegando, chave, 20);
+  await enriquecerProvedores(cinemaAgora, chave, 20);
+  await enriquecerProvedores(cinemaEstreias, chave, 20);
   return {
     cinemaAgora: cinemaAgora.map(limpar),
     cinemaEstreias: cinemaEstreias.map(limpar),
@@ -603,6 +646,7 @@ if (typeof Deno !== "undefined" && Deno.serve) {
 // sem Deno e exercita a lógica pura: validação e mapeamento).
 export {
   validarParametros, chaveCache, mapearTitulo, aplicarOndeAssistir,
+  enriquecerProvedores, PROVEDORES_SIMULTANEOS,
   humoresDe, cacheFresco, traduzirGeneros, dataDigitalDe,
   PROVEDORES, GENEROS,
 };
