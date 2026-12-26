@@ -159,6 +159,36 @@ var BFSync = (function () {
     };
   }
 
+  /* Deduplica linhas de user_titles por (user_id,title_id)
+     ANTES do upsert: o Postgres recusa o lote inteiro com
+     "ON CONFLICT DO UPDATE cannot affect row a second time"
+     se a mesma chave aparecer duas vezes. Na fusão, assisti
+     vence quero, favorito é OU e campo preenchido não é
+     apagado por duplicado vazio. */
+  function deduplicarLinhasTitulos(linhas) {
+    var porChave = {}, ordem = [];
+    (Array.isArray(linhas) ? linhas : []).forEach(function (linha) {
+      if (!linha || !linha.title_id) return;
+      var chave = String(linha.user_id || "") + "\u0000" + linha.title_id;
+      var atual = porChave[chave];
+      if (!atual) {
+        porChave[chave] = Object.assign({}, linha);
+        ordem.push(chave);
+        return;
+      }
+      var fundida = Object.assign({}, atual);
+      Object.keys(linha).forEach(function (campo) {
+        if (linha[campo] !== null && linha[campo] !== undefined &&
+            linha[campo] !== "") fundida[campo] = linha[campo];
+      });
+      if (atual.status === "assisti" || linha.status === "assisti")
+        fundida.status = "assisti";
+      fundida.favorite = atual.favorite === true || linha.favorite === true;
+      porChave[chave] = fundida;
+    });
+    return ordem.map(function (chave) { return porChave[chave]; });
+  }
+
   /* Listas locais -> linhas de user_titles (uma por título na
      união de quero/favoritos/assistidos). Assistido vence
      quero; nota e comentário só existem para assistido. */
@@ -173,7 +203,7 @@ var BFSync = (function () {
       .concat(Object.keys(progresso)).forEach(function (id) {
       if (id && ids.indexOf(id) < 0) ids.push(id);
     });
-    return ids.map(function (id) {
+    return deduplicarLinhasTitulos(ids.map(function (id) {
       var assistido = Object.prototype.hasOwnProperty.call(assistidos, id);
       var dados = assistido ? asObject(assistidos[id]) : {};
       var prog = progressoSeguro(
@@ -193,7 +223,7 @@ var BFSync = (function () {
         progresso_episodio: prog ? prog.episodio : null,
         updated_at: agoraISO
       };
-    });
+    }));
   }
 
   /* Linhas de user_titles -> listas locais.
@@ -947,6 +977,7 @@ var BFSync = (function () {
     colunaFaltante: colunaFaltante,
     semColunas: semColunas,
     listasParaLinhas: listasParaLinhas,
+    deduplicarLinhasTitulos: deduplicarLinhasTitulos,
     linhasParaListas: linhasParaListas,
     mesclar: mesclar,
     perfilVazio: perfilVazio,

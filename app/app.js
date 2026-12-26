@@ -1,6 +1,6 @@
 "use strict";
 /* ============================================================
-   Bora de Filme 0.0.128 — interface
+   Bora de Filme 0.0.129 — interface
    Login só com Google (visitante continua). Catálogo real
    via função "catalogo" no servidor (TMDB, sem chave no app):
    indicações dos streamings assinados, busca real e aba
@@ -775,7 +775,8 @@
         matchPulados: S.matchPulados || [],
         avisosAtivos: !!S.avisosAtivos }),
       AUTH.user, agora);
-    var linhas = SY.listasParaLinhas(meuId(), S.listas, agora);
+    var linhas = SY.deduplicarLinhasTitulos(
+      SY.listasParaLinhas(meuId(), S.listas, agora));
     var atuais = idsUniaoListas();
     var removidos = (S.servidorTitulos || []).filter(function (id) {
       return atuais.indexOf(id) < 0;
@@ -2509,7 +2510,7 @@
       botoesLoginHTML() +
       '<button type="button" class="botao largo" data-acao="entrar-visitante" ' +
       'style="margin-top:14px">Explorar como visitante</button>' +
-      '<div class="aviso"><strong>Versão 0.0.128, honesta:</strong> login ' +
+      '<div class="aviso"><strong>Versão 0.0.129, honesta:</strong> login ' +
       "só com Google, ou explore como visitante. O catálogo real " +
       "(capas, notas e onde assistir no Brasil, com o nome " +
       "pelo qual cada título é conhecido aqui) " +
@@ -3572,8 +3573,8 @@
 
     var html = "<h1 class=\"secao\">Seu perfil</h1>" +
       '<p class="sub">' + (online()
-        ? "Conta sincronizada · versão 0.0.127 · gosto e listas no servidor e neste aparelho."
-        : "Visitante neste aparelho · versão 0.0.127 · tudo salvo só aqui.") +
+        ? "Conta sincronizada · versão 0.0.129 · gosto e listas no servidor e neste aparelho."
+        : "Visitante neste aparelho · versão 0.0.129 · tudo salvo só aqui.") +
       "</p>" +
       syncPerfilHTML() +
       amizadesPerfilHTML() +
@@ -3640,7 +3641,7 @@
       "Os nomes aparecem no original, como o filme ou a série é " +
       "conhecido; o nome em português fica no detalhe. " +
       "Sem internet, o app avisa e não inventa título nenhum.</p>" +
-      '<p class="sub" style="margin-top:10px">Bora de Filme 0.0.127 · ' +
+      '<p class="sub" style="margin-top:10px">Bora de Filme 0.0.129 · ' +
       "login só com Google · sem nada de exemplo.</p>";
     return html;
   }
