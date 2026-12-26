@@ -15,8 +15,13 @@
 //                 português e pelo nome original)
 //   lancamentos   em cartaz, estreias no cinema e chegando nos
 //                 streamings (datas conhecidas pela fonte)
-//   detalhe       um título com duração, gêneros, sinopse e
-//                 onde assistir no Brasil
+//   detalhe       um título com duração, gêneros, sinopse,
+//                 onde assistir no Brasil, trailer (YouTube) e
+//                 classificação indicativa BR quando a fonte sabe
+//   idade=10|12|14|16 (opcional, em recomendados/busca):
+//                 filtra pela classificação indicativa BR;
+//                 classificação desconhecida sai para menor
+//                 (sem saber, não arrisca) e nunca é inventada
 //
 // Cache de 24h na tabela catalog_cache (schema-v2.sql), lida e
 // escrita só por esta função (service role). Se o TMDB falhar,
@@ -99,7 +104,12 @@ function validarParametros(url) {
   const generos = parseIds(url.searchParams.get("generos"), GENEROS, 6);
   if (generos === null) return { erro: "Lista de gêneros inválida." };
 
-  const params = { tipo, provedores, generos, termo: "", midia: "", id: 0 };
+  const idadeBruta = url.searchParams.get("idade") || "";
+  if (idadeBruta && !["10", "12", "14", "16"].includes(idadeBruta)) {
+    return { erro: "Faixa etária não reconhecida." };
+  }
+  const params = { tipo, provedores, generos, termo: "", midia: "", id: 0,
+                   idade: idadeBruta ? Number(idadeBruta) : 0 };
   if (tipo === "busca") {
     const termo = String(url.searchParams.get("termo") || "")
       .replace(/[\u0000-\u001f\u007f]/g, " ").trim();
@@ -128,7 +138,7 @@ function chaveCache(params, hojeISO) {
   const base = params.tipo === "lancamentos"
     ? Object.assign({}, params, { dia: hojeISO })
     : params;
-  return "catalogo:v6:" + JSON.stringify(base);
+  return "catalogo:v7:" + JSON.stringify(base);
 }
 
 /* ---------- TMDB -> modelo do app ---------- */
@@ -278,6 +288,8 @@ function mapearTitulo(bruto, midiaForcada) {
     fundo: imagem(bruto.backdrop_path, "w780"),
     estreia: /^\d{4}-\d{2}-\d{2}$/.test(data) ? data : "",
     disponivelEm: "",
+    trailer: "",
+    classificacao: "",
     fonte: "tmdb",
     _popularidade: Number(bruto.popularity) || 0,
     _tmdbId: tmdbId,
@@ -303,6 +315,71 @@ function aplicarOndeAssistir(titulo, resposta) {
     [].concat(br.rent || [], br.buy || []))
     .filter((nome) => !titulo.plataformas.includes(nome));
   return titulo;
+}
+
+/* Classificação indicativa brasileira (0.0.127).
+   Filme: release_dates do BR (certification). Série:
+   content_ratings do BR (rating). Sem dado do BR -> ""
+   (desconhecida, nunca inventada). Havendo mais de uma no
+   BR, vale a maior, por segurança para menor. */
+function classificacaoNumero(valor) {
+  const v = String(valor == null ? "" : valor).trim().toUpperCase();
+  if (v === "L" || v === "LIVRE") return 0;
+  if (/^(10|12|14|16|18)$/.test(v)) return Number(v);
+  return null;
+}
+function classificacaoDe(resposta, midia) {
+  const resultados = Array.isArray(resposta && resposta.results)
+    ? resposta.results : [];
+  let maior = null;
+  for (const fonte of resultados) {
+    if (!fonte || fonte.iso_3166_1 !== "BR") continue;
+    const valores = midia === "serie"
+      ? [fonte.rating]
+      : (Array.isArray(fonte.release_dates)
+          ? fonte.release_dates.map((r) => r && r.certification)
+          : []);
+    for (const valor of valores) {
+      const n = classificacaoNumero(valor);
+      if (n !== null && (maior === null || n > maior)) maior = n;
+    }
+  }
+  if (maior === null) return "";
+  return maior === 0 ? "L" : String(maior);
+}
+/* Trailer (0.0.127): vídeos do TMDB, só YouTube. Prefere
+   trailer oficial em português; depois trailer oficial;
+   depois qualquer trailer; por fim teaser. Sem vídeo
+   válido -> "" (o app simplesmente não mostra o botão). */
+function trailerDe(videos) {
+  const lista = (Array.isArray(videos && videos.results)
+    ? videos.results : []).filter((v) => v && v.site === "YouTube" &&
+      /^[A-Za-z0-9_-]{6,20}$/.test(String(v.key || "")));
+  function pontos(v) {
+    let p = 0;
+    if (v.type === "Trailer") p += 40;
+    else if (v.type === "Teaser") p += 10;
+    else return -1;
+    if (v.official) p += 20;
+    if (v.iso_639_1 === "pt") p += 15;
+    return p;
+  }
+  let melhor = null, melhorPontos = -1;
+  for (const v of lista) {
+    const p = pontos(v);
+    if (p > melhorPontos) { melhorPontos = p; melhor = v; }
+  }
+  return melhor
+    ? "https://www.youtube.com/watch?v=" + melhor.key : "";
+}
+/* Filtro de idade: conhecida acima da faixa sai;
+   desconhecida sai para menor (documentado no app). */
+function filtrarIdade(titulos, idade) {
+  if (!idade) return titulos;
+  return titulos.filter((titulo) => {
+    const n = classificacaoNumero(titulo.classificacao);
+    return n !== null && n <= idade;
+  });
 }
 
 function limpar(titulo) {
@@ -362,12 +439,21 @@ async function enriquecerProvedores(titulos, chave, limite, buscador) {
   async function trabalhador() {
     while (proximo < unicos.length) {
       const titulo = unicos[proximo++];
+      const base = (titulo._midia === "serie" ? "/tv/" : "/movie/") +
+        titulo._tmdbId;
       try {
-        const caminho = (titulo._midia === "serie" ? "/tv/" : "/movie/") +
-          titulo._tmdbId + "/watch/providers";
-        aplicarOndeAssistir(titulo, await buscar(caminho, {}, chave));
+        aplicarOndeAssistir(titulo,
+          await buscar(base + "/watch/providers", {}, chave));
       } catch (_e) {
         // Sem onde assistir confirmado: fica vazio, nunca inventado.
+      }
+      try {
+        const caminhoClass = titulo._midia === "serie"
+          ? base + "/content_ratings" : base + "/release_dates";
+        titulo.classificacao = classificacaoDe(
+          await buscar(caminhoClass, {}, chave), titulo._midia);
+      } catch (_e) {
+        titulo.classificacao = ""; // desconhecida, nunca inventada
       }
     }
   }
@@ -385,6 +471,7 @@ async function enriquecerProvedores(titulos, chave, limite, buscador) {
     if (fonte && fonte !== titulo) {
       titulo.plataformas = fonte.plataformas.slice();
       titulo.plataformasExtras = fonte.plataformasExtras.slice();
+      titulo.classificacao = fonte.classificacao;
     }
   }
   return titulos;
@@ -460,6 +547,7 @@ async function buscarRecomendados(params, chave) {
     .sort((a, b) => b._popularidade - a._popularidade || b.nota - a.nota)
     .slice(0, 40);
   titulos = await enriquecerProvedores(titulos, chave, 40);
+  titulos = filtrarIdade(titulos, params.idade);
   return { titulos: titulos.map(limpar) };
 }
 
@@ -472,6 +560,7 @@ async function buscarTermo(params, chave) {
     .sort((a, b) => b._popularidade - a._popularidade)
     .slice(0, 40);
   titulos = await enriquecerProvedores(titulos, chave, 40);
+  titulos = filtrarIdade(titulos, params.idade);
   return { titulos: titulos.map(limpar) };
 }
 
@@ -574,11 +663,18 @@ async function buscarLancamentos(params, chave, hoje) {
 async function buscarDetalhe(params, chave) {
   const caminho = (params.midia === "serie" ? "/tv/" : "/movie/") + params.id;
   const bruto = await tmdbGet(caminho, {
-    language: "pt-BR", append_to_response: "watch/providers",
+    language: "pt-BR",
+    append_to_response: params.midia === "serie"
+      ? "watch/providers,videos,content_ratings"
+      : "watch/providers,videos,release_dates",
   }, chave);
   const titulo = mapearTitulo(bruto, params.midia);
   if (!titulo) throw new Error("titulo_nao_encontrado");
   aplicarOndeAssistir(titulo, bruto["watch/providers"]);
+  titulo.trailer = trailerDe(bruto.videos);
+  titulo.classificacao = classificacaoDe(
+    params.midia === "serie" ? bruto.content_ratings
+      : bruto.release_dates, params.midia);
   return { titulo: limpar(titulo) };
 }
 
@@ -715,5 +811,6 @@ export {
   validarParametros, chaveCache, mapearTitulo, aplicarOndeAssistir,
   enriquecerProvedores, PROVEDORES_SIMULTANEOS,
   humoresDe, cacheFresco, traduzirGeneros, dataDigitalDe,
+  classificacaoDe, classificacaoNumero, trailerDe, filtrarIdade,
   PROVEDORES, GENEROS,
 };
