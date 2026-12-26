@@ -1,6 +1,6 @@
 "use strict";
 /* ============================================================
-   Bora de Filme 0.0.127 — interface
+   Bora de Filme 0.0.128 — interface
    Login só com Google (visitante continua). Catálogo real
    via função "catalogo" no servidor (TMDB, sem chave no app):
    indicações dos streamings assinados, busca real e aba
@@ -770,37 +770,34 @@
     if (contaBaixadaId !== meuId()) return sincronizarTudo();
     var agora = new Date().toISOString();
     var linhaPerfil = SY.perfilParaLinha(meuId(),
-      Object.assign({}, S.perfil, { desafioInicio: S.desafioInicio }),
+      Object.assign({}, S.perfil, { desafioInicio: S.desafioInicio,
+        desafioAtualizadoEm: S.desafioAtualizadoEm || "",
+        matchPulados: S.matchPulados || [],
+        avisosAtivos: !!S.avisosAtivos }),
       AUTH.user, agora);
     var linhas = SY.listasParaLinhas(meuId(), S.listas, agora);
     var atuais = idsUniaoListas();
     var removidos = (S.servidorTitulos || []).filter(function (id) {
       return atuais.indexOf(id) < 0;
     });
-    var passos = [api("profiles?on_conflict=id", {
-      method: "POST",
-      prefer: "resolution=merge-duplicates,return=minimal",
-      body: linhaPerfil
-    })];
-    if (linhas.length) {
-      passos.push(api("user_titles?on_conflict=user_id,title_id", {
+    var colunasFora = [];
+    function postComRetry(caminho, corpo) {
+      return api(caminho, {
         method: "POST",
         prefer: "resolution=merge-duplicates,return=minimal",
-        body: linhas
+        body: SY.semColunas(corpo, colunasFora)
       }).catch(function (e) {
-        /* Servidor ainda sem schema-v11 (colunas de progresso):
-           sobe o resto sem os campos novos em vez de quebrar a
-           sincronização inteira. O progresso fica neste aparelho
-           e sobe quando o servidor ganhar as colunas. */
-        var texto = String((e && (e.message || e.code)) || e);
-        if (!/progresso|does not exist|schema cache|PGRST204/i
-              .test(texto)) throw e;
-        return api("user_titles?on_conflict=user_id,title_id", {
-          method: "POST",
-          prefer: "resolution=merge-duplicates,return=minimal",
-          body: SY.linhasSemProgresso(linhas)
-        });
-      }));
+        var coluna = SY.colunaFaltante(e);
+        if (!coluna || colunasFora.indexOf(coluna) >= 0 ||
+            colunasFora.length >= 8) throw e;
+        colunasFora.push(coluna);
+        return postComRetry(caminho, corpo);
+      });
+    }
+    var passos = [postComRetry("profiles?on_conflict=id", linhaPerfil)];
+    if (linhas.length) {
+      passos.push(postComRetry(
+        "user_titles?on_conflict=user_id,title_id", linhas));
     }
     if (removidos.length) {
       passos.push(api("user_titles?user_id=eq." +
@@ -814,9 +811,14 @@
       S.syncPendente = false;
       S.ultimoSyncEm = agora;
       tentativasSubida = 0;
-      REMOTE.syncEstado = "sincronizado";
+      REMOTE.syncEstado = colunasFora.length ? "parcial" : "sincronizado";
       REMOTE.ultimaSync = agora;
-      REMOTE.error = "";
+      REMOTE.error = colunasFora.length
+        ? "O servidor ainda não aceita alguns campos (" +
+          colunasFora.join(", ") + "); o resto sincronizou e " +
+          "esses campos continuam salvos neste aparelho."
+        : "";
+      if (colunasFora.length) S.syncPendente = true;
       salvar();
       return true;
     });
@@ -883,10 +885,18 @@
           ultimoSyncEm: S.ultimoSyncEm
         });
       S.perfil = mesclado.perfil;
-      if (!S.desafioInicio && mesclado.perfil.desafioInicio) {
+      if (mesclado.perfil.desafioInicio) {
         S.desafioInicio = mesclado.perfil.desafioInicio;
+        S.desafioAtualizadoEm = mesclado.perfil.desafioAtualizadoEm || "";
       }
+      if ((mesclado.perfil.matchPulados || []).length) {
+        S.matchPulados = mesclado.perfil.matchPulados;
+      }
+      if (mesclado.perfil.avisosAtivos) S.avisosAtivos = true;
       delete S.perfil.desafioInicio;
+      delete S.perfil.desafioAtualizadoEm;
+      delete S.perfil.matchPulados;
+      delete S.perfil.avisosAtivos;
       S.listas = mesclado.listas;
       if (mesclado.perfilAtualizadoEm) {
         S.perfilAtualizadoEm = mesclado.perfilAtualizadoEm;
@@ -928,6 +938,14 @@
         .catch(function () { return []; })
     };
     var chaves = Object.keys(consultas);
+    var errosParciais = [];
+    chaves.forEach(function (k) {
+      consultas[k] = consultas[k].catch(function (e) {
+        errosParciais.push(k);
+        if (!REMOTE.error) REMOTE.error = SY.mensagemErroSync(e);
+        return [];
+      });
+    });
     return Promise.all(chaves.map(function (k) { return consultas[k]; }))
       .then(function (valores) {
         var d = {};
@@ -986,7 +1004,12 @@
         }
         REMOTE.loaded = true;
         REMOTE.loading = false;
-        REMOTE.error = "";
+        if (!errosParciais.length) REMOTE.error = "";
+        else if (REMOTE.syncEstado !== "parcial") {
+          REMOTE.error = "Parte dos dados não carregou do servidor " +
+            "(" + errosParciais.join(", ") + "); o resto está aqui. " +
+            "Toque em tentar de novo no Perfil.";
+        }
         return true;
       })
       .catch(function (e) {
@@ -2486,7 +2509,7 @@
       botoesLoginHTML() +
       '<button type="button" class="botao largo" data-acao="entrar-visitante" ' +
       'style="margin-top:14px">Explorar como visitante</button>' +
-      '<div class="aviso"><strong>Versão 0.0.127, honesta:</strong> login ' +
+      '<div class="aviso"><strong>Versão 0.0.128, honesta:</strong> login ' +
       "só com Google, ou explore como visitante. O catálogo real " +
       "(capas, notas e onde assistir no Brasil, com o nome " +
       "pelo qual cada título é conhecido aqui) " +
@@ -3324,6 +3347,12 @@
       return '<div class="aviso"><strong>Sincronização:</strong> ' +
         "sincronizando com o servidor…</div>";
     }
+    if (REMOTE.syncEstado === "parcial") {
+      return '<p class="sub"><strong>Sincronização parcial:</strong> ' +
+        esc(REMOTE.error || "") + "</p>" +
+        '<div class="linha-botoes"><button type="button" class="botao" ' +
+        'data-acao="sincronizar-agora">Tentar de novo</button></div>';
+    }
     if (REMOTE.syncEstado === "erro") {
       return '<div class="aviso erro-banner"><strong>Sincronização:</strong> ' +
         "não deu agora. " + esc(REMOTE.error || "") +
@@ -3478,8 +3507,11 @@
       body: { user_id: meuId(), token: token, platform: "android",
               enabled: !!S.avisosAtivos,
               updated_at: new Date().toISOString() }
-    }).then(function () { return true; })
-      .catch(function () { return false; });
+    }).then(function () { REMOTE.pushErro = ""; return true; })
+      .catch(function (e) {
+        REMOTE.pushErro = SY.mensagemErroSync(e);
+        return false;
+      });
   }
   window.bfPushPermission = function (concedida) {
     if (concedida) {
@@ -4910,6 +4942,7 @@
         S.matchPulados.push(id);
       }
       salvar();
+      agendarSubida();
       abrirFolha(folhaMatchHTML(), true);
       ligarDeslizeMatch();
     }
@@ -4983,6 +5016,7 @@
     }
     else if (nome === "desafio-comecar") {
       S.desafioInicio = dataISO(0);
+      S.desafioAtualizadoEm = new Date().toISOString();
       salvar();
       agendarSubida();
       desenhar();

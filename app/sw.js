@@ -3,7 +3,7 @@
    Casca do app em cache (abre rápido e offline); qualquer
    chamada ao servidor (login, listas, catálogo, capas) vai
    sempre para a rede, sem guardar dado de ninguém aqui. */
-var CACHE = "bora-de-filme-web-646a9020df0f";
+var CACHE = "bora-de-filme-web-48377e582c75";
 var CASCA = ["./", "index.html", "manifest.webmanifest", "config.js", "logica.js", "tmdb.js", "auth.js", "sync.js", "app.js", "config-web.js", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png"];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {

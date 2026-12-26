@@ -125,9 +125,14 @@ var BFSync = (function () {
         restricoes: soStrings(perfil.restricoes),
         faixaEtaria: faixaEtariaSegura(perfil.faixaEtaria),
         desafioInicio: /^\d{4}-\d{2}-\d{2}$/
-          .test(perfil.desafioInicio || "") ? perfil.desafioInicio : ""
+          .test(perfil.desafioInicio || "") ? perfil.desafioInicio : "",
+        desafioAtualizadoEm: typeof perfil.desafioAtualizadoEm === "string"
+          ? perfil.desafioAtualizadoEm : "",
+        matchPulados: soStrings(perfil.matchPulados).slice(0, 500),
+        avisosAtivos: perfil.avisosAtivos === true
       },
       invisible: invisivel,
+      is_private: invisivel,
       updated_at: agoraISO
     };
     if (!invisivel) linha.last_seen_at = agoraISO;
@@ -146,7 +151,11 @@ var BFSync = (function () {
       faixaEtaria: faixaEtariaSegura(taste.faixaEtaria),
       desafioInicio: /^\d{4}-\d{2}-\d{2}$/
         .test(taste.desafioInicio || "") ? taste.desafioInicio : "",
-      invisivel: row.invisible === true
+      desafioAtualizadoEm: typeof taste.desafioAtualizadoEm === "string"
+        ? taste.desafioAtualizadoEm : "",
+      matchPulados: soStrings(taste.matchPulados).slice(0, 500),
+      avisosAtivos: taste.avisosAtivos === true,
+      invisivel: row.invisible === true || row.is_private === true
     };
   }
 
@@ -269,6 +278,9 @@ var BFSync = (function () {
         restricoes: soStrings(fonte.restricoes),
         faixaEtaria: faixaEtariaSegura(fonte.faixaEtaria),
         desafioInicio: fonte.desafioInicio || "",
+        desafioAtualizadoEm: fonte.desafioAtualizadoEm || "",
+        matchPulados: soStrings(fonte.matchPulados),
+        avisosAtivos: fonte.avisosAtivos === true,
         invisivel: fonte.invisivel === true
       };
     }
@@ -289,8 +301,17 @@ var BFSync = (function () {
         restricoes: uniao(perfilLocal.restricoes, remoto.restricoes),
         faixaEtaria: faixaEtariaSegura(perfilLocal.faixaEtaria) ||
           faixaEtariaSegura(remoto.faixaEtaria),
-        desafioInicio: perfilLocal.desafioInicio ||
-          remoto.desafioInicio || "",
+        desafioInicio: (carimbo(perfilLocal.desafioAtualizadoEm) || 0) >=
+            (carimbo(remoto.desafioAtualizadoEm) || 0)
+          ? (perfilLocal.desafioInicio || remoto.desafioInicio || "")
+          : (remoto.desafioInicio || perfilLocal.desafioInicio || ""),
+        desafioAtualizadoEm: (carimbo(perfilLocal.desafioAtualizadoEm) || 0) >=
+            (carimbo(remoto.desafioAtualizadoEm) || 0)
+          ? (perfilLocal.desafioAtualizadoEm || "")
+          : (remoto.desafioAtualizadoEm || ""),
+        matchPulados: uniao(perfilLocal.matchPulados, remoto.matchPulados),
+        avisosAtivos: perfilLocal.avisosAtivos === true ||
+          remoto.avisosAtivos === true,
         invisivel: perfilLocal.invisivel === true || remoto.invisivel === true
       };
     }
@@ -439,6 +460,28 @@ var BFSync = (function () {
       delete copia.progresso_episodio;
       return copia;
     });
+  }
+
+  /* Coluna que o servidor ainda não tem (banco divergente):
+     extrai o nome do erro PostgREST/Postgres para o app
+     reenviar sem ela e avisar parcial, em vez de travar tudo. */
+  function colunaFaltante(e) {
+    var texto = String((e && (e.message || e.details || e.hint)) || e || "");
+    var m = texto.match(/'([a-z_][a-z0-9_]*)' column/i) ||
+      texto.match(/column (?:[a-z_]+\.)?([a-z_][a-z0-9_]*) does not exist/i) ||
+      texto.match(/Could not find the '([a-z_][a-z0-9_]*)'/i);
+    return m ? m[1] : "";
+  }
+  function semColunas(linhas, colunas) {
+    var fora = {};
+    (colunas || []).forEach(function (c) { fora[c] = true; });
+    var lista = Array.isArray(linhas) ? linhas : [linhas];
+    var out = lista.map(function (linha) {
+      var copia = Object.assign({}, linha);
+      Object.keys(fora).forEach(function (c) { delete copia[c]; });
+      return copia;
+    });
+    return Array.isArray(linhas) ? out : out[0];
   }
 
   /* Linha de profiles + linhas de user_titles da pessoa ->
@@ -901,6 +944,8 @@ var BFSync = (function () {
     faixaEtariaSegura: faixaEtariaSegura,
     progressoSeguro: progressoSeguro,
     linhasSemProgresso: linhasSemProgresso,
+    colunaFaltante: colunaFaltante,
+    semColunas: semColunas,
     listasParaLinhas: listasParaLinhas,
     linhasParaListas: linhasParaListas,
     mesclar: mesclar,
