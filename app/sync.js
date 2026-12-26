@@ -65,6 +65,24 @@ var BFSync = (function () {
   /* Onde assistiu (0.0.5): texto curto opcional, nome da
      plataforma ou Cinema/Outro/Não lembro. Campo ausente
      (dado antigo ou servidor sem schema-v5) vira "". */
+  /* Faixa etária (0.0.127): vai no taste (JSON), sem coluna
+     nova. "" = prefiro não dizer. */
+  function faixaEtariaSegura(valor) {
+    var v = String(valor == null ? "" : valor).trim();
+    return ["10", "12", "14", "16", "18"].indexOf(v) >= 0 ? v : "";
+  }
+  /* Progresso de série (0.0.127): temporada/episódio onde
+     parou. Colunas progresso_temporada/progresso_episodio
+     (schema-v11); app tolera servidor sem elas (retry sem
+     os campos, ver linhasSemProgresso). */
+  function progressoSeguro(temporada, episodio, atualizadoEm) {
+    var t = Math.round(Number(temporada));
+    var e = Math.round(Number(episodio));
+    if (!(t >= 1 && t <= 99) || !(e >= 1 && e <= 9999)) return null;
+    return { temporada: t, episodio: e,
+             atualizadoEm: typeof atualizadoEm === "string"
+               ? atualizadoEm : null };
+  }
   function ondeAssistiuSeguro(valor) {
     if (typeof valor !== "string") return "";
     var limpo = valor.replace(/[\u0000-\u001f\u007f<>]/g, " ")
@@ -104,7 +122,10 @@ var BFSync = (function () {
         generos: soStrings(perfil.generos),
         plataformas: soStrings(perfil.plataformas),
         companhia: companhiasDe(perfil.companhia),
-        restricoes: soStrings(perfil.restricoes)
+        restricoes: soStrings(perfil.restricoes),
+        faixaEtaria: faixaEtariaSegura(perfil.faixaEtaria),
+        desafioInicio: /^\d{4}-\d{2}-\d{2}$/
+          .test(perfil.desafioInicio || "") ? perfil.desafioInicio : ""
       },
       invisible: invisivel,
       updated_at: agoraISO
@@ -122,6 +143,9 @@ var BFSync = (function () {
       plataformas: soStrings(taste.plataformas),
       companhia: companhiasDe(taste.companhia),
       restricoes: soStrings(taste.restricoes),
+      faixaEtaria: faixaEtariaSegura(taste.faixaEtaria),
+      desafioInicio: /^\d{4}-\d{2}-\d{2}$/
+        .test(taste.desafioInicio || "") ? taste.desafioInicio : "",
       invisivel: row.invisible === true
     };
   }
@@ -134,13 +158,18 @@ var BFSync = (function () {
     var quero = soStrings(listas.quero);
     var favoritos = soStrings(listas.favoritos);
     var assistidos = asObject(listas.assistidos);
+    var progresso = asObject(listas.progresso);
     var ids = [];
-    quero.concat(favoritos).concat(Object.keys(assistidos)).forEach(function (id) {
+    quero.concat(favoritos).concat(Object.keys(assistidos))
+      .concat(Object.keys(progresso)).forEach(function (id) {
       if (id && ids.indexOf(id) < 0) ids.push(id);
     });
     return ids.map(function (id) {
       var assistido = Object.prototype.hasOwnProperty.call(assistidos, id);
       var dados = assistido ? asObject(assistidos[id]) : {};
+      var prog = progressoSeguro(
+        asObject(progresso[id]).temporada,
+        asObject(progresso[id]).episodio);
       return {
         user_id: userId,
         title_id: id,
@@ -151,6 +180,8 @@ var BFSync = (function () {
         watched_on: assistido && ondeAssistiuSeguro(dados.ondeAssistiu)
           ? ondeAssistiuSeguro(dados.ondeAssistiu) : null,
         favorite: favoritos.indexOf(id) >= 0,
+        progresso_temporada: prog ? prog.temporada : null,
+        progresso_episodio: prog ? prog.episodio : null,
         updated_at: agoraISO
       };
     });
@@ -161,7 +192,8 @@ var BFSync = (function () {
      estrelas 0 (sem nota) mas o título continua em assistidos
      — a interface trata 0 como "assistiu, ainda sem nota". */
   function linhasParaListas(rows) {
-    var listas = { quero: [], favoritos: [], assistidos: {} };
+    var listas = { quero: [], favoritos: [], assistidos: {},
+                   progresso: {} };
     (Array.isArray(rows) ? rows : []).forEach(function (row) {
       if (!row || typeof row.title_id !== "string" || row.title_id === "") return;
       var id = row.title_id;
@@ -178,6 +210,9 @@ var BFSync = (function () {
       if (row.favorite === true && listas.favoritos.indexOf(id) < 0) {
         listas.favoritos.push(id);
       }
+      var prog = progressoSeguro(row.progresso_temporada,
+        row.progresso_episodio, row.updated_at || null);
+      if (prog) listas.progresso[id] = prog;
     });
     /* Quem já assistiu sai do "quero" mesmo se vier linha dupla. */
     listas.quero = listas.quero.filter(function (id) {
@@ -192,6 +227,7 @@ var BFSync = (function () {
       !soStrings(perfil.plataformas).length &&
       !companhiasDe(perfil.companhia).length &&
       !soStrings(perfil.restricoes).length &&
+      !faixaEtariaSegura(perfil.faixaEtaria) &&
       perfil.invisivel !== true;
   }
 
@@ -231,6 +267,8 @@ var BFSync = (function () {
         plataformas: soStrings(fonte.plataformas),
         companhia: companhiasDe(fonte.companhia),
         restricoes: soStrings(fonte.restricoes),
+        faixaEtaria: faixaEtariaSegura(fonte.faixaEtaria),
+        desafioInicio: fonte.desafioInicio || "",
         invisivel: fonte.invisivel === true
       };
     }
@@ -249,6 +287,10 @@ var BFSync = (function () {
           companhiasDe(perfilLocal.companhia)
             .concat(companhiasDe(remoto.companhia))),
         restricoes: uniao(perfilLocal.restricoes, remoto.restricoes),
+        faixaEtaria: faixaEtariaSegura(perfilLocal.faixaEtaria) ||
+          faixaEtariaSegura(remoto.faixaEtaria),
+        desafioInicio: perfilLocal.desafioInicio ||
+          remoto.desafioInicio || "",
         invisivel: perfilLocal.invisivel === true || remoto.invisivel === true
       };
     }
@@ -271,6 +313,7 @@ var BFSync = (function () {
     var idsLocais = {};
     soStrings(listasLocais.quero).concat(soStrings(listasLocais.favoritos))
       .concat(Object.keys(asObject(listasLocais.assistidos)))
+      .concat(Object.keys(asObject(listasLocais.progresso)))
       .forEach(function (id) { idsLocais[id] = true; });
     var linhasFiltradas = (Array.isArray(linhasRemotas) ? linhasRemotas : [])
       .filter(function (l) {
@@ -294,12 +337,19 @@ var BFSync = (function () {
       favoritos: soStrings(listasLocais.favoritos).filter(function (id) {
         return !apagadoNoServidor(id);
       }),
-      assistidos: {}
+      assistidos: {},
+      progresso: {}
     };
     Object.keys(asObject(listasLocais.assistidos)).forEach(function (id) {
       if (!apagadoNoServidor(id)) {
         listasLocaisFiltradas.assistidos[id] =
           asObject(listasLocais.assistidos)[id];
+      }
+    });
+    Object.keys(asObject(listasLocais.progresso)).forEach(function (id) {
+      if (!apagadoNoServidor(id)) {
+        listasLocaisFiltradas.progresso[id] =
+          asObject(listasLocais.progresso)[id];
       }
     });
     listasLocais = listasLocaisFiltradas;
@@ -345,6 +395,25 @@ var BFSync = (function () {
       }
     });
 
+    /* Progresso: união; no mesmo título, carimbo mais
+       recente vence (local.atualizadoEm x updated_at). */
+    var progresso = {};
+    Object.keys(asObject(listasLocais.progresso)).forEach(function (id) {
+      var d = asObject(listasLocais.progresso[id]);
+      var prog = progressoSeguro(d.temporada, d.episodio, d.atualizadoEm);
+      if (prog) progresso[id] = prog;
+    });
+    Object.keys(listasRemotas.progresso || {}).forEach(function (id) {
+      var remotoProg = listasRemotas.progresso[id];
+      if (!progresso[id]) { progresso[id] = remotoProg; return; }
+      var tLocal = carimbo(progresso[id].atualizadoEm);
+      var tRemoto = carimbo(remotoProg.atualizadoEm);
+      if ((tLocal === null && tRemoto !== null) ||
+          (tLocal !== null && tRemoto !== null && tRemoto > tLocal)) {
+        progresso[id] = remotoProg;
+      }
+    });
+
     function semAssistidos(ids) {
       return ids.filter(function (id) {
         return !Object.prototype.hasOwnProperty.call(assistidos, id);
@@ -353,10 +422,23 @@ var BFSync = (function () {
     var listas = {
       quero: semAssistidos(uniao(listasLocais.quero, listasRemotas.quero)),
       favoritos: uniao(listasLocais.favoritos, listasRemotas.favoritos),
-      assistidos: assistidos
+      assistidos: assistidos,
+      progresso: progresso
     };
     return { perfil: perfil, listas: listas,
              perfilAtualizadoEm: perfilAtualizadoEm };
+  }
+
+  /* Servidor ainda sem schema-v11: tira os campos de
+     progresso para o resto da sincronização não quebrar.
+     O progresso continua salvo neste aparelho. */
+  function linhasSemProgresso(linhas) {
+    return (Array.isArray(linhas) ? linhas : []).map(function (linha) {
+      var copia = Object.assign({}, linha);
+      delete copia.progresso_temporada;
+      delete copia.progresso_episodio;
+      return copia;
+    });
   }
 
   /* Linha de profiles + linhas de user_titles da pessoa ->
@@ -816,6 +898,9 @@ var BFSync = (function () {
     perfilParaLinha: perfilParaLinha,
     linhaParaPerfil: linhaParaPerfil,
     ondeAssistiuSeguro: ondeAssistiuSeguro,
+    faixaEtariaSegura: faixaEtariaSegura,
+    progressoSeguro: progressoSeguro,
+    linhasSemProgresso: linhasSemProgresso,
     listasParaLinhas: listasParaLinhas,
     linhasParaListas: linhasParaListas,
     mesclar: mesclar,

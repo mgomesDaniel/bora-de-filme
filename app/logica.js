@@ -332,7 +332,8 @@
   /* Indicações ordenadas. Quem já assistiu sai da lista (e a nota
      que deu continua ensinando). Restrições tiram o título da frente. */
   function recomendar(catalogo, perfil, listas, humor, limite,
-                      catalogoAfinidade) {
+                      catalogoAfinidade, opcoes) {
+    opcoes = opcoes || {};
     listas = listas || {};
     var assistidos = listas.assistidos || {};
     /* A afinidade aprende com todos os títulos reais já
@@ -341,6 +342,12 @@
     var afinidade = afinidadeGeneros(catalogoAfinidade || catalogo, listas);
     var resultado = catalogo
       .filter(function (titulo) { return !assistidos[titulo.id]; })
+      .filter(function (titulo) {
+        return respeitaIdade(titulo,
+          opcoes.faixaEtaria !== undefined ? opcoes.faixaEtaria
+            : (perfil && perfil.faixaEtaria)) &&
+          cabeNoTempo(titulo, opcoes.tempo);
+      })
       .map(function (titulo) {
         return pontuar(titulo, perfil, listas, humor, afinidade);
       })
@@ -378,6 +385,10 @@
       if (filtros.genero && (titulo.generos || []).indexOf(filtros.genero) < 0) return false;
       if (filtros.humor && (titulo.humores || []).indexOf(filtros.humor) < 0) return false;
       if (filtros.duracao && faixaDuracao(titulo.minutos) !== filtros.duracao) return false;
+      if (!cabeNoTempo(titulo, filtros.tempo)) return false;
+      if (!respeitaIdade(titulo,
+          filtros.faixaEtaria !== undefined ? filtros.faixaEtaria
+            : (perfil && perfil.faixaEtaria))) return false;
       if (filtros.notaMinima && (!titulo.nota || titulo.nota < Number(filtros.notaMinima))) return false;
       if (filtros.ano && !titulo.ano) return false;
       if (filtros.ano === "recentes" && titulo.ano < 2020) return false;
@@ -437,6 +448,316 @@
     return "";
   }
 
+
+  /* ----- faixa etária e classificação indicativa (0.0.127) -----
+     Pergunta no começo e editável no Perfil. "" = prefiro não
+     dizer (sem filtro). "18" = 18+ (sem limite). Para menor,
+     título com classificação conhecida acima da faixa sai das
+     indicações/busca; classificação DESCONHECIDA também sai
+     para menor (escolha documentada: sem saber, não arrisca
+     mostrar título impróprio para criança). Nunca inventamos
+     classificação: sem dado da fonte, fica "". */
+  var FAIXAS_ETARIAS = [
+    { id: "10", rotulo: "Até 10 anos" },
+    { id: "12", rotulo: "12 anos" },
+    { id: "14", rotulo: "14 anos" },
+    { id: "16", rotulo: "16 anos" },
+    { id: "18", rotulo: "18 anos ou mais" },
+    { id: "", rotulo: "Prefiro não dizer" }
+  ];
+  function normalizarFaixaEtaria(valor) {
+    var v = String(valor == null ? "" : valor).trim();
+    return ["10", "12", "14", "16", "18"].indexOf(v) >= 0 ? v : "";
+  }
+  function rotuloFaixaEtaria(valor) {
+    var v = normalizarFaixaEtaria(valor);
+    for (var i = 0; i < FAIXAS_ETARIAS.length; i++) {
+      if (FAIXAS_ETARIAS[i].id === v) return FAIXAS_ETARIAS[i].rotulo;
+    }
+    return "Prefiro não dizer";
+  }
+  /* "L" (livre) -> 0; "10".."18" -> número; resto -> null. */
+  function classificacaoNumero(valor) {
+    var v = String(valor == null ? "" : valor).trim().toUpperCase();
+    if (v === "L" || v === "LIVRE") return 0;
+    if (/^(10|12|14|16|18)$/.test(v)) return Number(v);
+    return null;
+  }
+  function rotuloClassificacao(valor) {
+    var n = classificacaoNumero(valor);
+    if (n === null) return "";
+    return n === 0 ? "Livre" : n + " anos";
+  }
+  function respeitaIdade(titulo, faixaEtaria) {
+    var faixa = normalizarFaixaEtaria(faixaEtaria);
+    if (!faixa || faixa === "18") return true;
+    var n = classificacaoNumero(titulo && titulo.classificacao);
+    if (n === null) return false; // desconhecida: fora para menor
+    return n <= Number(faixa);
+  }
+
+  /* ----- tempo que tenho (0.0.127) ----- */
+  var TEMPOS = [
+    { id: "", rotulo: "Sem limite" },
+    { id: "30", rotulo: "30 min" },
+    { id: "60", rotulo: "1h" },
+    { id: "90", rotulo: "1h30" },
+    { id: "120", rotulo: "2h" }
+  ];
+  function normalizarTempo(valor) {
+    var v = String(valor == null ? "" : valor).trim();
+    return ["30", "60", "90", "120"].indexOf(v) >= 0 ? v : "";
+  }
+  /* Duração desconhecida não cabe garantida: com limite
+     escolhido, título sem minutos sai (honesto). Em série,
+     minutos é a duração do episódio. */
+  function cabeNoTempo(titulo, tempo) {
+    var limite = normalizarTempo(tempo);
+    if (!limite) return true;
+    var minutos = titulo && Number(titulo.minutos);
+    return !!minutos && minutos <= Number(limite);
+  }
+
+  /* ----- continuar assistindo: progresso de série (0.0.127) ----- */
+  function sanearProgresso(valor) {
+    if (!valor || typeof valor !== "object") return null;
+    var temporada = Math.round(Number(valor.temporada));
+    var episodio = Math.round(Number(valor.episodio));
+    if (!(temporada >= 1 && temporada <= 99)) return null;
+    if (!(episodio >= 1 && episodio <= 9999)) return null;
+    return { temporada: temporada, episodio: episodio,
+             atualizadoEm: typeof valor.atualizadoEm === "string"
+               ? valor.atualizadoEm : null };
+  }
+  function rotuloProgresso(progresso) {
+    var p = sanearProgresso(progresso);
+    if (!p) return "";
+    return "Temporada " + p.temporada + ", episódio " + p.episodio;
+  }
+
+  /* ----- roleta do filme (0.0.127) -----
+     Candidatos: meu "quero assistir" + o de amigos mútuos.
+     Cada candidato {id, de: [nomes]} ("você" e/ou amigos).
+     Sorteio puro com aleatório injetável; girar de novo evita
+     repetir o mesmo quando há alternativa. */
+  function candidatosRoleta(meusIds, queroAmigos) {
+    var porId = {};
+    function somar(id, quem) {
+      if (!id || typeof id !== "string") return;
+      if (!porId[id]) porId[id] = { id: id, de: [] };
+      if (porId[id].de.indexOf(quem) < 0) porId[id].de.push(quem);
+    }
+    (meusIds || []).forEach(function (id) { somar(id, "você"); });
+    (queroAmigos || []).forEach(function (amigo) {
+      if (!amigo) return;
+      (amigo.ids || []).forEach(function (id) {
+        somar(id, amigo.nome || "amigo(a)");
+      });
+    });
+    return Object.keys(porId).map(function (id) { return porId[id]; });
+  }
+  function sortearRoleta(candidatos, aleatorio, evitarId) {
+    var lista = (candidatos || []).filter(Boolean);
+    if (!lista.length) return null;
+    var opcoes = lista.length > 1 && evitarId
+      ? lista.filter(function (c) { return c.id !== evitarId; })
+      : lista;
+    if (!opcoes.length) opcoes = lista;
+    var r = typeof aleatorio === "function" ? aleatorio() : Math.random();
+    var indice = Math.min(opcoes.length - 1,
+      Math.max(0, Math.floor(r * opcoes.length)));
+    return opcoes[indice];
+  }
+
+  /* ----- "Saiu!" (0.0.127) -----
+     Compara as plataformas de antes (foto guardada no aparelho)
+     com as de agora: aviso só quando um streaming ASSINADO
+     aparece que não estava na foto. Título sem foto anterior
+     só ganha foto (linha de base), sem aviso falso. */
+  function novidadesStreaming(ids, antes, agora, assinadas) {
+    var out = [];
+    (ids || []).forEach(function (id) {
+      if (!antes || !Object.prototype.hasOwnProperty.call(antes, id)) return;
+      var novas = ((agora && agora[id]) || []).filter(function (p) {
+        return (assinadas || []).indexOf(p) >= 0 &&
+          (antes[id] || []).indexOf(p) < 0;
+      });
+      if (novas.length) out.push({ id: id, plataformas: novas });
+    });
+    return out;
+  }
+
+  /* ----- estatísticas do Perfil (0.0.127) ----- */
+  function estatisticas(assistidos, catalogo, agoraISO) {
+    assistidos = assistidos || {};
+    var ids = Object.keys(assistidos);
+    var agora = agoraISO ? new Date(agoraISO) : new Date();
+    var somaNotas = 0, comNota = 0, noMes = 0;
+    var generos = {};
+    ids.forEach(function (id) {
+      var a = assistidos[id] || {};
+      if (a.estrelas >= 1 && a.estrelas <= 5) {
+        somaNotas += a.estrelas; comNota++;
+      }
+      var quando = a.atualizadoEm ? new Date(a.atualizadoEm) : null;
+      if (quando && !isNaN(quando.getTime()) &&
+          quando.getFullYear() === agora.getFullYear() &&
+          quando.getMonth() === agora.getMonth()) noMes++;
+      var titulo = porId(catalogo || [], id);
+      ((titulo && titulo.generos) || []).forEach(function (g) {
+        generos[g] = (generos[g] || 0) + 1;
+      });
+    });
+    var generoFavorito = "";
+    Object.keys(generos).sort().forEach(function (g) {
+      if (!generoFavorito || generos[g] > generos[generoFavorito]) {
+        generoFavorito = g;
+      }
+    });
+    return {
+      total: ids.length,
+      noMes: noMes,
+      notaMedia: comNota ? Math.round(somaNotas / comNota * 10) / 10 : 0,
+      generoFavorito: generoFavorito
+    };
+  }
+
+
+  /* ----- desafio 30 filmes em 30 dias (0.0.127) -----
+     Conta filmes marcados "já assisti" a partir do início
+     (atualizadoEm). Título desconhecido neste aparelho não
+     conta como filme confirmado. Selos em 1/10/20/30. */
+  function progressoDesafio(inicioISO, assistidos, catalogo, hojeISO) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(inicioISO || "")) {
+      return { ativo: false, feitos: 0, faltam: 30, diaAtual: 0,
+               selos: [], concluido: false, encerrado: false };
+    }
+    var inicio = new Date(inicioISO + "T12:00:00");
+    var hoje = hojeISO ? new Date(hojeISO + "T12:00:00") : new Date();
+    var diaAtual = Math.floor((hoje - inicio) / 86400000) + 1;
+    var feitos = 0;
+    Object.keys(assistidos || {}).forEach(function (id) {
+      var a = assistidos[id] || {};
+      var quando = a.atualizadoEm ? new Date(a.atualizadoEm) : null;
+      if (!quando || isNaN(quando.getTime()) || quando < inicio) return;
+      var titulo = porId(catalogo || [], id);
+      if (titulo && titulo.tipo === "filme") feitos++;
+    });
+    var selos = [];
+    if (feitos >= 1) selos.push("Primeiro filme 🎬");
+    if (feitos >= 10) selos.push("10 filmes 🔥");
+    if (feitos >= 20) selos.push("20 filmes 💪");
+    if (feitos >= 30) selos.push("30 filmes 🏆");
+    return {
+      ativo: true, feitos: feitos,
+      faltam: Math.max(0, 30 - feitos),
+      diaAtual: Math.max(1, Math.min(30, diaAtual)),
+      selos: selos, concluido: feitos >= 30,
+      encerrado: diaAtual > 30 && feitos < 30
+    };
+  }
+
+  /* ----- importar CSV Letterboxd/Trakt (0.0.127) -----
+     Aceita CSV com cabeçalho contendo nome do título
+     (Name/Title/titulo) e ano opcional (Year/Ano) e nota
+     opcional (Rating/Nota, escala 0.5-5 do Letterboxd ou
+     1-10 do Trakt). Parser simples com aspas. Devolve até
+     100 itens {titulo, ano, estrelas}. */
+  function dividirLinhaCSV(linha) {
+    var campos = [], atual = "", dentroAspas = false;
+    for (var i = 0; i < linha.length; i++) {
+      var c = linha[i];
+      if (dentroAspas) {
+        if (c === '"' && linha[i + 1] === '"') { atual += '"'; i++; }
+        else if (c === '"') dentroAspas = false;
+        else atual += c;
+      } else if (c === '"') dentroAspas = true;
+      else if (c === "," || c === ";") { campos.push(atual); atual = ""; }
+      else atual += c;
+    }
+    campos.push(atual);
+    return campos.map(function (campo) { return campo.trim(); });
+  }
+  function parsearCSVImportacao(texto) {
+    var linhas = String(texto || "").replace(/^\ufeff/, "")
+      .split(/\r?\n/).filter(function (l) { return l.trim(); });
+    if (linhas.length < 2) return [];
+    var cabecalho = dividirLinhaCSV(linhas[0]).map(normalizar);
+    function coluna(nomes) {
+      for (var i = 0; i < nomes.length; i++) {
+        var idx = cabecalho.indexOf(nomes[i]);
+        if (idx >= 0) return idx;
+      }
+      return -1;
+    }
+    var iTitulo = coluna(["name", "title", "titulo", "movie", "show"]);
+    var iAno = coluna(["year", "ano", "release year"]);
+    var iNota = coluna(["rating", "nota", "your rating", "rate"]);
+    if (iTitulo < 0) return [];
+    var out = [], vistos = {};
+    linhas.slice(1).forEach(function (linha) {
+      if (out.length >= 100) return;
+      var campos = dividirLinhaCSV(linha);
+      var titulo = String(campos[iTitulo] || "").trim().slice(0, 160);
+      if (!titulo) return;
+      var ano = iAno >= 0 ? Math.round(Number(campos[iAno])) : 0;
+      if (!(ano >= 1800 && ano <= 2200)) ano = 0;
+      var chave = normalizar(titulo) + "|" + ano;
+      if (vistos[chave]) return;
+      vistos[chave] = true;
+      var estrelas = 0;
+      if (iNota >= 0) {
+        var nota = Number(String(campos[iNota] || "").replace(",", "."));
+        if (nota > 5 && nota <= 10) nota = nota / 2;
+        if (nota >= 0.5 && nota <= 5) estrelas = Math.max(1, Math.round(nota));
+      }
+      out.push({ titulo: titulo, ano: ano, estrelas: estrelas });
+    });
+    return out;
+  }
+  /* Casa resultado da busca com item importado: nome igual
+     (sem acento) e ano igual quando os dois são conhecidos;
+     senão, primeiro resultado com ano batendo; senão null. */
+  function casarImportado(item, resultados) {
+    var lista = resultados || [];
+    var nomeItem = normalizar(item && item.titulo);
+    var porNome = lista.filter(function (t) {
+      return normalizar(t.titulo) === nomeItem ||
+        normalizar(t.tituloOriginal) === nomeItem ||
+        normalizar(t.tituloConhecido) === nomeItem;
+    });
+    var candidatos = porNome.length ? porNome : lista;
+    if (item && item.ano) {
+      var porAno = candidatos.filter(function (t) {
+        return t.ano === item.ano;
+      });
+      if (porAno.length) return porAno[0];
+      return porNome.length ? porNome[0] : null;
+    }
+    return candidatos[0] || null;
+  }
+
+  /* ----- modo casal/match (0.0.127) -----
+     Curtir no match = entrar no meu "quero assistir"
+     (sincroniza como sempre). Match = amigo mútuo também
+     tem o título no "quero assistir" dele. */
+  function matchesDe(meusIds, queroAmigos) {
+    var meus = {};
+    (meusIds || []).forEach(function (id) { meus[id] = true; });
+    var out = [];
+    (queroAmigos || []).forEach(function (amigo) {
+      if (!amigo) return;
+      (amigo.ids || []).forEach(function (id) {
+        if (meus[id]) {
+          out.push({ id: id, amigoId: amigo.id || "",
+                     nome: amigo.nome || "amigo(a)",
+                     chave: (amigo.id || "") + "|" + id });
+        }
+      });
+    });
+    return out;
+  }
+
   var api = {
     GENEROS: GENEROS, PLATAFORMAS: PLATAFORMAS, HUMORES: HUMORES,
     COMPANHIAS: COMPANHIAS, RESTRICOES: RESTRICOES,
@@ -453,7 +774,23 @@
     pontuar: pontuar, recomendar: recomendar,
     separarIndicacoes: separarIndicacoes, filtrar: filtrar,
     validarSessao: validarSessao, validarAvaliacao: validarAvaliacao,
-    validarIndicacao: validarIndicacao, validarMensagem: validarMensagem
+    validarIndicacao: validarIndicacao, validarMensagem: validarMensagem,
+    FAIXAS_ETARIAS: FAIXAS_ETARIAS,
+    normalizarFaixaEtaria: normalizarFaixaEtaria,
+    rotuloFaixaEtaria: rotuloFaixaEtaria,
+    classificacaoNumero: classificacaoNumero,
+    rotuloClassificacao: rotuloClassificacao,
+    respeitaIdade: respeitaIdade,
+    TEMPOS: TEMPOS, normalizarTempo: normalizarTempo,
+    cabeNoTempo: cabeNoTempo,
+    sanearProgresso: sanearProgresso, rotuloProgresso: rotuloProgresso,
+    candidatosRoleta: candidatosRoleta, sortearRoleta: sortearRoleta,
+    novidadesStreaming: novidadesStreaming,
+    estatisticas: estatisticas,
+    progressoDesafio: progressoDesafio,
+    parsearCSVImportacao: parsearCSVImportacao,
+    casarImportado: casarImportado,
+    matchesDe: matchesDe
   };
   global.BFLogica = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

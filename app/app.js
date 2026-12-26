@@ -1,6 +1,6 @@
 "use strict";
 /* ============================================================
-   Bora de Filme 0.0.100 — interface
+   Bora de Filme 0.0.127 — interface
    Login só com Google (visitante continua). Catálogo real
    via função "catalogo" no servidor (TMDB, sem chave no app):
    indicações dos streamings assinados, busca real e aba
@@ -35,11 +35,20 @@
       ultimoSyncEm: "",
       syncPendente: false,
       humor: "",
+      tempo: "",
       perfil: {
         generos: [], plataformas: [], companhia: [],
-        restricoes: [], invisivel: false
+        restricoes: [], faixaEtaria: "", invisivel: false
       },
-      listas: { quero: [], favoritos: [], assistidos: {} },
+      listas: { quero: [], favoritos: [], assistidos: {},
+                progresso: {} },
+      plataformasVistas: {},
+      saiuPendentes: [],
+      desafioInicio: "",
+      matchPulados: [],
+      matchesConhecidos: [],
+      avisosAtivos: false,
+      pushToken: "",
       titulosConhecidos: {}
     };
   }
@@ -67,11 +76,14 @@
           })
         : [];
       base.humor = salvo.humor || "";
+      base.tempo = L.normalizarTempo(salvo.tempo);
       if (salvo.perfil) {
         base.perfil.generos = salvo.perfil.generos || [];
         base.perfil.plataformas = salvo.perfil.plataformas || [];
         base.perfil.companhia = L.normalizarCompanhias(salvo.perfil.companhia);
         base.perfil.restricoes = salvo.perfil.restricoes || [];
+        base.perfil.faixaEtaria =
+          L.normalizarFaixaEtaria(salvo.perfil.faixaEtaria);
         base.perfil.invisivel = !!salvo.perfil.invisivel;
       }
       if (salvo.listas) {
@@ -98,6 +110,40 @@
           }
         });
       }
+      base.listas.progresso = {};
+      var progressoSalvo = (salvo.listas && salvo.listas.progresso) || {};
+      Object.keys(progressoSalvo).forEach(function (id) {
+        var prog = L.sanearProgresso(progressoSalvo[id]);
+        if (prog) base.listas.progresso[id] = prog;
+      });
+      base.plataformasVistas = {};
+      var vistasSalvas = salvo.plataformasVistas || {};
+      Object.keys(vistasSalvas).slice(0, 400).forEach(function (id) {
+        if (Array.isArray(vistasSalvas[id])) {
+          base.plataformasVistas[id] = vistasSalvas[id]
+            .filter(function (x) { return typeof x === "string"; })
+            .slice(0, 10);
+        }
+      });
+      base.saiuPendentes = Array.isArray(salvo.saiuPendentes)
+        ? salvo.saiuPendentes.filter(function (item) {
+            return item && typeof item.id === "string" &&
+              Array.isArray(item.plataformas);
+          }).slice(0, 20)
+        : [];
+      base.desafioInicio = /^\d{4}-\d{2}-\d{2}$/
+        .test(salvo.desafioInicio || "") ? salvo.desafioInicio : "";
+      base.matchPulados = Array.isArray(salvo.matchPulados)
+        ? salvo.matchPulados.filter(function (x) {
+            return typeof x === "string";
+          }).slice(0, 500) : [];
+      base.matchesConhecidos = Array.isArray(salvo.matchesConhecidos)
+        ? salvo.matchesConhecidos.filter(function (x) {
+            return typeof x === "string";
+          }).slice(0, 500) : [];
+      base.avisosAtivos = !!salvo.avisosAtivos;
+      base.pushToken = typeof salvo.pushToken === "string"
+        ? salvo.pushToken.slice(0, 500) : "";
       base.titulosConhecidos = {};
       var conhecidosSalvos = salvo.titulosConhecidos || {};
       Object.keys(conhecidosSalvos).slice(0, 400).forEach(function (id) {
@@ -120,7 +166,11 @@
   var listaPerfil = "quero";
   var amizadesPerfil = "solicitacoes"; // aba da área Amizades
   var filtros = { busca: "", tipo: "", genero: "", ano: "", duracao: "",
-                  plataforma: "", notaMinima: "", humor: "" };
+                  plataforma: "", notaMinima: "", humor: "", tempo: "" };
+  var roletaAtual = null;         // candidato sorteado {id, de}
+  var roletaGirando = false;
+  var roletaTimer = null;
+  var saiuVerificado = false;     // "Saiu!" confere 1x por abertura
   var rascunhoPerfil = null;      // perfil sendo editado (começo/Perfil)
   var editandoPerfil = false;
   var detalheId = null;
@@ -173,7 +223,8 @@
             }
           });
         ["tituloOriginal", "tituloConhecido", "idiomaOriginal",
-         "sinopse", "detalhe", "capa", "fundo", "estreia"]
+         "sinopse", "detalhe", "capa", "fundo", "estreia",
+         "trailer", "classificacao"]
           .forEach(function (campo) {
             if (!novo[campo] && antigo[campo]) novo[campo] = antigo[campo];
           });
@@ -198,7 +249,8 @@
   }
   function idsUniaoListasSeguro() {
     return (S.listas.quero || []).concat(S.listas.favoritos || [])
-      .concat(Object.keys(S.listas.assistidos || {}));
+      .concat(Object.keys(S.listas.assistidos || {}))
+      .concat(Object.keys(S.listas.progresso || {}));
   }
   function titulosParaEscolher() {
     var base = catalogoRemoto.estado === "ok" && catalogoRemoto.titulos.length
@@ -266,7 +318,8 @@
     return JSON.stringify({
       plataformas: (S.perfil.plataformas || []).slice().sort(),
       generos: (S.perfil.generos || []).slice().sort(),
-      humor: S.humor || ""
+      humor: S.humor || "",
+      faixaEtaria: S.perfil.faixaEtaria || ""
     });
   }
   function garantirRecomendados(forcar) {
@@ -278,10 +331,12 @@
     var generos = S.humor
       ? T.generosDoHumor(S.humor)
       : T.idsGeneros(S.perfil.generos);
+    var faixa = L.normalizarFaixaEtaria(S.perfil.faixaEtaria);
     buscarCatalogo({
       tipo: "recomendados",
       provedores: T.idsProvedores(S.perfil.plataformas).join(","),
-      generos: generos.join(",")
+      generos: generos.join(","),
+      idade: faixa && faixa !== "18" ? faixa : ""
     }).then(function (dados) {
       var titulos = T.sanearLista(dados.titulos);
       if (!titulos.length) throw new Error("catálogo vazio");
@@ -305,7 +360,9 @@
         buscaRemota.estado !== "inicial") return;
     buscaRemota = { estado: "carregando", termo: termo, titulos: [],
                     erro: "" };
-    buscarCatalogo({ tipo: "busca", termo: termo })
+    var faixaBusca = L.normalizarFaixaEtaria(S.perfil.faixaEtaria);
+    buscarCatalogo({ tipo: "busca", termo: termo,
+      idade: faixaBusca && faixaBusca !== "18" ? faixaBusca : "" })
       .then(function (dados) {
         var titulos = T.sanearLista(dados.titulos);
         registrarTitulos(titulos);
@@ -358,7 +415,8 @@
     var analisado = T.analisarId(titulo.id);
     if (!analisado || detalheBuscando[titulo.id] ||
         detalheTentado[titulo.id]) return;
-    if (titulo.minutos && titulo.plataformas.length && titulo.sinopse) return;
+    if (titulo.minutos && titulo.plataformas.length && titulo.sinopse &&
+        titulo.trailer && titulo.classificacao) return;
     detalheBuscando[titulo.id] = true;
     detalheTentado[titulo.id] = true;
     buscarCatalogo({ tipo: "detalhe", midia: analisado.midia,
@@ -398,6 +456,8 @@
       profiles: {}, follows: [], titulosPorUsuario: {},
       indicacoes: [], sessoes: [], mensagensPorSessao: {},
       waConsents: [], waContacts: {}, waMine: "", blocked: [],
+      listasCompartilhadas: [], membrosCompartilhados: [],
+      itensCompartilhados: [], listasCompartilhadasErro: "",
       /* Busca de amigos (0.0.5): nome e e-mail exato, cada um
          com seu estado. O e-mail digitado não fica guardado:
          buscaEmailTexto só existe enquanto a busca roda e é
@@ -695,6 +755,7 @@
     var vistos = {}, ids = [];
     S.listas.quero.concat(S.listas.favoritos)
       .concat(Object.keys(S.listas.assistidos))
+      .concat(Object.keys(S.listas.progresso || {}))
       .forEach(function (id) {
         if (!vistos[id]) { vistos[id] = true; ids.push(id); }
       });
@@ -708,7 +769,9 @@
        gosto e as listas bons do servidor. */
     if (contaBaixadaId !== meuId()) return sincronizarTudo();
     var agora = new Date().toISOString();
-    var linhaPerfil = SY.perfilParaLinha(meuId(), S.perfil, AUTH.user, agora);
+    var linhaPerfil = SY.perfilParaLinha(meuId(),
+      Object.assign({}, S.perfil, { desafioInicio: S.desafioInicio }),
+      AUTH.user, agora);
     var linhas = SY.listasParaLinhas(meuId(), S.listas, agora);
     var atuais = idsUniaoListas();
     var removidos = (S.servidorTitulos || []).filter(function (id) {
@@ -724,6 +787,19 @@
         method: "POST",
         prefer: "resolution=merge-duplicates,return=minimal",
         body: linhas
+      }).catch(function (e) {
+        /* Servidor ainda sem schema-v11 (colunas de progresso):
+           sobe o resto sem os campos novos em vez de quebrar a
+           sincronização inteira. O progresso fica neste aparelho
+           e sobe quando o servidor ganhar as colunas. */
+        var texto = String((e && (e.message || e.code)) || e);
+        if (!/progresso|does not exist|schema cache|PGRST204/i
+              .test(texto)) throw e;
+        return api("user_titles?on_conflict=user_id,title_id", {
+          method: "POST",
+          prefer: "resolution=merge-duplicates,return=minimal",
+          body: SY.linhasSemProgresso(linhas)
+        });
       }));
     }
     if (removidos.length) {
@@ -807,6 +883,10 @@
           ultimoSyncEm: S.ultimoSyncEm
         });
       S.perfil = mesclado.perfil;
+      if (!S.desafioInicio && mesclado.perfil.desafioInicio) {
+        S.desafioInicio = mesclado.perfil.desafioInicio;
+      }
+      delete S.perfil.desafioInicio;
       S.listas = mesclado.listas;
       if (mesclado.perfilAtualizadoEm) {
         S.perfilAtualizadoEm = mesclado.perfilAtualizadoEm;
@@ -835,7 +915,17 @@
       mensagens: api("session_messages?select=*&order=created_at.desc&limit=500"),
       waConsents: api("whatsapp_consents?select=*"),
       waContacts: api("private_contacts?select=user_id,whatsapp"),
-      blocks: api("blocks?select=*&blocker_id=eq." + encodeURIComponent(meuId()))
+      blocks: api("blocks?select=*&blocker_id=eq." + encodeURIComponent(meuId())),
+      /* Listas compartilhadas (0.0.127): se o servidor ainda
+         não tem schema-v12, a falha fica isolada aqui e não
+         derruba o resto da sincronização. */
+      sharedLists: api("shared_lists?select=*&order=created_at.desc&limit=50")
+        .catch(function (e) { REMOTE.listasCompartilhadasErro =
+          SY.mensagemErroSync(e); return []; }),
+      sharedMembers: api("shared_list_members?select=*&limit=500")
+        .catch(function () { return []; }),
+      sharedItems: api("shared_list_items?select=*&order=created_at.asc&limit=1000")
+        .catch(function () { return []; })
     };
     var chaves = Object.keys(consultas);
     return Promise.all(chaves.map(function (k) { return consultas[k]; }))
@@ -888,6 +978,12 @@
         });
         REMOTE.blocked = d.blocks
           .map(function (b) { return b.blocked_id; }).filter(Boolean);
+        REMOTE.listasCompartilhadas = d.sharedLists || [];
+        REMOTE.membrosCompartilhados = d.sharedMembers || [];
+        REMOTE.itensCompartilhados = d.sharedItems || [];
+        if (REMOTE.listasCompartilhadas.length) {
+          REMOTE.listasCompartilhadasErro = "";
+        }
         REMOTE.loaded = true;
         REMOTE.loading = false;
         REMOTE.error = "";
@@ -943,6 +1039,8 @@
           REMOTE.syncEstado = S.syncPendente ? "pendente" : "sincronizado";
           if (!REMOTE.ultimaSync) REMOTE.ultimaSync = S.ultimoSyncEm;
           iniciarRealtime(); iniciarPresenca();
+          verificarSaiu();
+          if (S.avisosAtivos) sincronizarTokenPush();
         } else {
           REMOTE.syncEstado = "erro";
           iniciarPolling();
@@ -960,6 +1058,163 @@
         return false;
       });
     return syncEmAndamento;
+  }
+
+  /* ----- "Saiu!" (0.0.127): aviso ao abrir, sem push -----
+     Confere os títulos do "quero assistir" na fonte e compara
+     com a foto de plataformas guardada neste aparelho. Aviso
+     só quando um streaming assinado aparece que não estava na
+     foto; primeira conferência de um título só tira a foto
+     (linha de base), sem aviso falso. Falha de rede mantém a
+     foto antiga e não inventa aviso. */
+  function verificarSaiu() {
+    if (saiuVerificado) return Promise.resolve(false);
+    var assinadas = S.perfil.plataformas || [];
+    var ids = (S.listas.quero || []).filter(function (id) {
+      return T && T.analisarId(id);
+    }).slice(0, 30);
+    if (!assinadas.length || !ids.length ||
+        !servidorConfigurado()) {
+      return Promise.resolve(false);
+    }
+    saiuVerificado = true;
+    var antes = JSON.parse(JSON.stringify(S.plataformasVistas || {}));
+    var agora = {};
+    var fila = ids.slice();
+    function trabalhador() {
+      var id = fila.shift();
+      if (!id) return Promise.resolve();
+      var analisado = T.analisarId(id);
+      return buscarCatalogo({ tipo: "detalhe",
+        midia: analisado.midia, id: analisado.tmdbId })
+        .then(function (dados) {
+          var detalhado = T.sanearTitulo(dados.titulo);
+          if (detalhado) {
+            agora[id] = detalhado.plataformas.slice();
+            registrarTitulos([detalhado]);
+          }
+        }).catch(function () { /* mantém a foto antiga */ })
+        .then(trabalhador);
+    }
+    var trabalhadores = [];
+    for (var i = 0; i < Math.min(4, ids.length); i++) {
+      trabalhadores.push(trabalhador());
+    }
+    return Promise.all(trabalhadores).then(function () {
+      var novidades = L.novidadesStreaming(ids, antes, agora, assinadas);
+      ids.forEach(function (id) {
+        if (Object.prototype.hasOwnProperty.call(agora, id)) {
+          S.plataformasVistas[id] = agora[id];
+        }
+      });
+      if (novidades.length) {
+        var jaPendentes = {};
+        (S.saiuPendentes || []).forEach(function (item) {
+          jaPendentes[item.id] = true;
+        });
+        novidades.forEach(function (item) {
+          if (!jaPendentes[item.id]) S.saiuPendentes.push(item);
+        });
+      }
+      salvar();
+      if (novidades.length && abaAtual === "indicacoes") desenhar();
+      return novidades.length > 0;
+    });
+  }
+
+  /* ----- roleta do filme (0.0.127) -----
+     Candidatos: meu "quero assistir" e o de amigos mútuos
+     (quando logado). Visitante gira só com os dele. */
+  function candidatosRoleta() {
+    var queroAmigos = [];
+    if (online()) {
+      amigosMutuosIds().forEach(function (amigoId) {
+        var ids = (REMOTE.titulosPorUsuario[amigoId] || [])
+          .filter(function (linha) {
+            return linha && linha.status === "quero" && linha.title_id;
+          })
+          .map(function (linha) { return linha.title_id; });
+        if (ids.length) {
+          queroAmigos.push({ nome: nomePessoa(amigoId), ids: ids });
+        }
+      });
+    }
+    return L.candidatosRoleta(S.listas.quero, queroAmigos)
+      .filter(function (candidato) {
+        var titulo = tituloPorId(candidato.id);
+        return !titulo || L.respeitaIdade(titulo, S.perfil.faixaEtaria);
+      });
+  }
+  function nomeCandidatoRoleta(candidato) {
+    var titulo = candidato ? tituloPorId(candidato.id) : null;
+    return titulo ? nomePrincipal(titulo) : "Título do catálogo real";
+  }
+  function folhaRoletaHTML(textoCentral, girando) {
+    var candidatos = candidatosRoleta();
+    var html = '<h2 style="font-size:24px">Roleta do filme</h2>' +
+      '<p class="sub">Não conseguem decidir? A roleta sorteia entre ' +
+      "o seu “quero assistir”" +
+      (online() ? " e o dos seus amigos mútuos" : "") + ".</p>";
+    if (!candidatos.length) {
+      return html + '<div class="vazio"><strong>Nada para sortear ainda</strong>' +
+        "Adicione títulos em “Quero assistir”" +
+        (online() ? " (ou peça para um amigo adicionar)" : "") +
+        " e volte aqui.</div>";
+    }
+    html += '<div class="roleta-caixa" aria-live="polite">' +
+      '<p class="roleta-nome' + (girando ? " girando" : "") + '">' +
+      esc(textoCentral) + "</p></div>";
+    if (roletaAtual && !girando) {
+      var titulo = tituloPorId(roletaAtual.id);
+      if (titulo) html += capaHTML(titulo, "grande") + ondeHTML(titulo);
+      html += '<p class="meta">Está no “quero assistir” de: ' +
+        esc(roletaAtual.de.join(" e ")) + "</p>";
+    }
+    html += '<div class="linha-botoes">' +
+      '<button type="button" class="botao" data-acao="roleta-girar"' +
+      (girando ? " disabled" : "") + ">" +
+      (girando ? "Girando…" : (roletaAtual ? "Girar de novo" : "Girar a roleta")) +
+      "</button>" +
+      (roletaAtual && !girando
+        ? '<button type="button" class="botao secundario" ' +
+          'data-acao="abrir-detalhe" data-id="' + esc(roletaAtual.id) +
+          '">Ver detalhe</button>'
+        : "") +
+      "</div>";
+    return html;
+  }
+  function abrirRoleta() {
+    roletaAtual = null;
+    abrirFolha(folhaRoletaHTML("Toque em girar e deixe a sorte decidir", false));
+  }
+  function girarRoleta() {
+    var candidatos = candidatosRoleta();
+    if (!candidatos.length || roletaGirando) return;
+    roletaGirando = true;
+    var sorteado = L.sortearRoleta(candidatos, null,
+      roletaAtual ? roletaAtual.id : "");
+    var voltas = 0;
+    clearInterval(roletaTimer);
+    roletaTimer = setInterval(function () {
+      voltas++;
+      var caixa = el("folha");
+      if (!caixa || !caixa.classList.contains("aberta")) {
+        clearInterval(roletaTimer);
+        roletaGirando = false;
+        return;
+      }
+      if (voltas >= 12) {
+        clearInterval(roletaTimer);
+        roletaGirando = false;
+        roletaAtual = sorteado;
+        abrirFolha(folhaRoletaHTML(nomeCandidatoRoleta(sorteado), false), true);
+        recado("A roleta escolheu: " + nomeCandidatoRoleta(sorteado));
+        return;
+      }
+      var qualquer = candidatos[Math.floor(Math.random() * candidatos.length)];
+      abrirFolha(folhaRoletaHTML(nomeCandidatoRoleta(qualquer), true), true);
+    }, 90);
+    abrirFolha(folhaRoletaHTML("Girando…", true), true);
   }
 
   /* ----- tempo real (WebSocket) com polling honesto de reserva ----- */
@@ -2169,8 +2424,10 @@
       : "Sem nota ainda";
     var estreia = titulo.estreia && titulo.estreia >= dataISO(0) && T
       ? T.rotuloEstreia(titulo.estreia, dataISO(0)) : "";
+    var classificacao = L.rotuloClassificacao(titulo.classificacao);
     return '<p class="meta">' + nota +
       (titulo.ano ? " · " + titulo.ano : "") +
+      (classificacao ? " · Classificação: " + classificacao : "") +
       " · " + esc(L.rotuloDuracao(titulo)) +
       (estreia ? "<br><strong>" + esc(estreia) + "</strong>" : "") +
       ((titulo.generos || []).length
@@ -2183,6 +2440,11 @@
     }
     if (S.listas.favoritos.indexOf(titulo.id) >= 0) {
       selos += '<span class="selo ativo">Favorito</span>';
+    }
+    var progresso = (S.listas.progresso || {})[titulo.id];
+    if (progresso && L.rotuloProgresso(progresso)) {
+      selos += '<span class="selo ativo">Continuar: ' +
+        esc(L.rotuloProgresso(progresso)) + "</span>";
     }
     var assistido = S.listas.assistidos[titulo.id];
     if (assistido) {
@@ -2224,7 +2486,7 @@
       botoesLoginHTML() +
       '<button type="button" class="botao largo" data-acao="entrar-visitante" ' +
       'style="margin-top:14px">Explorar como visitante</button>' +
-      '<div class="aviso"><strong>Versão 0.0.100, honesta:</strong> login ' +
+      '<div class="aviso"><strong>Versão 0.0.127, honesta:</strong> login ' +
       "só com Google, ou explore como visitante. O catálogo real " +
       "(capas, notas e onde assistir no Brasil, com o nome " +
       "pelo qual cada título é conhecido aqui) " +
@@ -2270,6 +2532,11 @@
       chipsHTML("companhia", L.COMPANHIAS, p.companhia, false) +
       '<h2 class="secao">Alguma restrição?</h2>' +
       chipsHTML("restricoes", L.RESTRICOES, p.restricoes, false) +
+      '<h2 class="secao">Qual é a sua idade?</h2>' +
+      '<p class="sub">As indicações respeitam a classificação ' +
+      "indicativa da faixa escolhida. Pode mudar depois, no Perfil.</p>" +
+      chipsHTML("faixaEtaria", L.FAIXAS_ETARIAS,
+        L.normalizarFaixaEtaria(p.faixaEtaria), true) +
       '<div class="linha-botoes">' +
       (editandoPerfil
         ? '<button type="button" class="botao secundario" data-acao="comeco-cancelar">Cancelar</button>'
@@ -2286,6 +2553,8 @@
     rascunhoPerfil = JSON.parse(JSON.stringify(S.perfil));
     rascunhoPerfil.companhia =
       L.normalizarCompanhias(rascunhoPerfil.companhia);
+    rascunhoPerfil.faixaEtaria =
+      L.normalizarFaixaEtaria(rascunhoPerfil.faixaEtaria);
     renderComeco();
     el("comeco").scrollTop = 0;
   }
@@ -2325,13 +2594,67 @@
       "</div></div>";
   }
 
+  function saiuHTML() {
+    var pendentes = (S.saiuPendentes || []).filter(function (item) {
+      return tituloPorId(item.id);
+    });
+    if (!pendentes.length) return "";
+    return '<div class="aviso banner-sync"><strong>Saiu!</strong> ' +
+      "Título(s) do seu “quero assistir” entraram nos seus streamings:" +
+      pendentes.map(function (item) {
+        var titulo = tituloPorId(item.id);
+        return '<p style="margin-top:8px"><button type="button" ' +
+          'class="titulo-botao" data-acao="abrir-detalhe" data-id="' +
+          esc(item.id) + '">' + esc(nomePrincipal(titulo)) +
+          "</button> — agora em <b>" +
+          esc(item.plataformas.join(" · ")) + "</b></p>";
+      }).join("") +
+      '<div class="linha-botoes"><button type="button" ' +
+      'class="botao secundario" data-acao="saiu-fechar">Entendi</button>' +
+      "</div></div>";
+  }
+  function continuarAssistindoHTML() {
+    var ids = Object.keys(S.listas.progresso || {}).filter(function (id) {
+      return tituloPorId(id) &&
+        L.rotuloProgresso(S.listas.progresso[id]);
+    });
+    if (!ids.length) return "";
+    return '<h2 class="secao">Continuar assistindo</h2>' +
+      ids.map(function (id) {
+        var titulo = tituloPorId(id);
+        return '<article class="cartao">' +
+          '<button type="button" class="capa-botao" data-acao="abrir-detalhe" ' +
+          'data-id="' + esc(id) + '" aria-label="Ver detalhes de ' +
+          esc(nomePrincipal(titulo)) + '">' +
+          capaHTML(titulo, "pequena") + "</button>" +
+          '<div class="info"><button type="button" class="titulo-botao" ' +
+          'data-acao="abrir-detalhe" data-id="' + esc(id) + '">' +
+          esc(nomePrincipal(titulo)) + "</button>" +
+          '<p class="meta">Você parou em: <b>' +
+          esc(L.rotuloProgresso(S.listas.progresso[id])) + "</b></p>" +
+          ondeHTML(titulo) +
+          '<div class="acoes-cartao"><button type="button" class="botao" ' +
+          'data-acao="progresso-proximo" data-id="' + esc(id) +
+          '">Assisti o próximo episódio</button></div>' +
+          "</div></article>";
+      }).join("");
+  }
+
   function renderIndicacoes() {
     garantirRecomendados(false);
     var pool = poolIndicacoes();
     var recomendados = L.recomendar(pool, S.perfil, S.listas, S.humor, 25,
-      todosTitulos());
+      todosTitulos(), { tempo: S.tempo });
     var html = "<h1 class=\"secao\">Para você hoje</h1>" +
-      bannerCatalogoHTML();
+      saiuHTML() + novidadesHTML() + bannerCatalogoHTML() +
+      continuarAssistindoHTML() +
+      '<div class="aviso"><strong>Não conseguem decidir?</strong> ' +
+      "A roleta sorteia entre o seu “quero assistir”" +
+      (online() ? " e o dos seus amigos mútuos" : "") + "." +
+      '<div class="linha-botoes"><button type="button" class="botao" ' +
+      'data-acao="roleta-abrir">Roleta do filme</button>' +
+      '<button type="button" class="botao secundario" ' +
+      'data-acao="match-abrir">Modo casal / match</button></div></div>';
     if (!S.perfil.generos.length && !S.perfil.plataformas.length) {
       html += '<div class="aviso">Você ainda não contou seu gosto. ' +
         "Com gêneros e plataformas, as indicações ficam bem melhores." +
@@ -2345,7 +2668,21 @@
         return '<button type="button" class="chip' +
           (S.humor === h.id ? " marcado" : "") + '" data-acao="humor" ' +
           'data-valor="' + h.id + '">' + esc(h.rotulo) + "</button>";
-      }).join("") + "</div>";
+      }).join("") + "</div>" +
+      '<h2 class="secao">Tempo que você tem</h2><div class="chips">' +
+      L.TEMPOS.map(function (t) {
+        return '<button type="button" class="chip' +
+          (S.tempo === t.id ? " marcado" : "") + '" data-acao="tempo" ' +
+          'data-valor="' + t.id + '">' + esc(t.rotulo) + "</button>";
+      }).join("") + "</div>" +
+      (S.tempo
+        ? '<p class="sub">Só títulos que cabem em ' +
+          esc(L.TEMPOS.filter(function (t) {
+            return t.id === S.tempo;
+          })[0].rotulo) +
+          " (em série, vale a duração do episódio). Título sem " +
+          "duração conhecida fica de fora enquanto o limite vale.</p>"
+        : "");
 
     if (!recomendados.length) {
       if (catalogoRemoto.estado === "carregando" ||
@@ -2358,8 +2695,9 @@
           "“Tentar de novo” aqui em cima quando a internet voltar.</div>";
       } else {
         html += '<div class="vazio"><strong>Nenhuma indicação por aqui</strong>' +
-          "Suas restrições esconderam as indicações de agora. " +
-          "Ajuste seu perfil de gosto na aba Perfil.</div>";
+          "Suas restrições, sua faixa etária ou o tempo escolhido " +
+          "esconderam as indicações de agora. Ajuste no Perfil ou " +
+          "tire o limite de tempo aqui em cima.</div>";
       }
       return html;
     }
@@ -2526,6 +2864,10 @@
         { id: "8.5", rotulo: "8,5 ou mais" },
         { id: "9", rotulo: "9,0 ou mais" }
       ], filtros.notaMinima, "Qualquer nota") + "</select></div>" +
+      '<div><label class="campo" for="f-tempo">Tempo que tenho</label>' +
+      '<select id="f-tempo">' + opcoesHTML(
+        L.TEMPOS.filter(function (t) { return t.id; }),
+        filtros.tempo, "Sem limite") + "</select></div>" +
       '<div><label class="campo" for="f-humor">Humor do momento</label>' +
       '<select id="f-humor">' + opcoesHTML(L.HUMORES, filtros.humor, "Qualquer clima") +
       "</select></div>" +
@@ -2607,9 +2949,298 @@
     return partes[2] + "/" + partes[1] + "/" + partes[0];
   }
 
+  /* ----- modo casal/match (0.0.127) ----- */
+  function queroAmigosMutuos() {
+    if (!online()) return [];
+    return amigosMutuosIds().map(function (amigoId) {
+      return {
+        id: amigoId, nome: nomePessoa(amigoId),
+        ids: (REMOTE.titulosPorUsuario[amigoId] || [])
+          .filter(function (linha) {
+            return linha && linha.status === "quero" && linha.title_id;
+          })
+          .map(function (linha) { return linha.title_id; })
+      };
+    });
+  }
+  function matchesAtuais() {
+    return L.matchesDe(S.listas.quero, queroAmigosMutuos());
+  }
+  var matchAtualId = "";
+  function baralhoMatch() {
+    var fora = {};
+    S.listas.quero.concat(Object.keys(S.listas.assistidos))
+      .concat(S.matchPulados || []).forEach(function (id) {
+        fora[id] = true;
+      });
+    return poolIndicacoes().filter(function (titulo) {
+      return !fora[titulo.id] &&
+        L.respeitaIdade(titulo, S.perfil.faixaEtaria) &&
+        L.cabeNoTempo(titulo, S.tempo);
+    });
+  }
+  function folhaMatchHTML() {
+    var matches = matchesAtuais();
+    var html = '<h2 style="font-size:24px">Modo casal / match</h2>' +
+      '<p class="sub">Deslize ou toque: <b>curtir</b> manda o título ' +
+      "para o seu “quero assistir”. Se um amigo mútuo também curtir, " +
+      "vira <b>match</b> — vocês dois querem ver o mesmo título.</p>";
+    if (matches.length) {
+      html += '<h3 class="secao">Seus matches (' + matches.length + ")</h3>" +
+        matches.map(function (m) {
+          var titulo = tituloPorId(m.id);
+          return '<p style="margin-top:8px">💘 <button type="button" ' +
+            'class="titulo-botao" data-acao="abrir-detalhe" data-id="' +
+            esc(m.id) + '">' +
+            esc(titulo ? nomePrincipal(titulo) : "Título do catálogo real") +
+            "</button> — match com " + esc(m.nome) + "</p>";
+        }).join("");
+    }
+    var baralho = baralhoMatch();
+    if (!baralho.length) {
+      return html + '<div class="vazio"><strong>Baralho vazio por agora</strong>' +
+        (poolIndicacoes().length
+          ? "Você já decidiu sobre as indicações de agora. Volte depois " +
+            "que a lista atualiza."
+          : "As indicações reais ainda não carregaram. Feche e tente " +
+            "de novo com internet.") + "</div>";
+    }
+    var titulo = baralho[0];
+    matchAtualId = titulo.id;
+    return html + '<div class="match-cartao" id="match-cartao">' +
+      capaHTML(titulo, "grande") +
+      '<p class="titulo" style="margin-top:12px">' +
+      esc(nomePrincipal(titulo)) + "</p>" +
+      metaHTML(titulo) + ondeHTML(titulo) + "</div>" +
+      '<div class="linha-botoes">' +
+      '<button type="button" class="botao secundario" data-acao="match-pular" ' +
+      'data-id="' + esc(titulo.id) + '">✕ Pular</button>' +
+      '<button type="button" class="botao" data-acao="match-curtir" ' +
+      'data-id="' + esc(titulo.id) + '">♥ Curtir</button></div>' +
+      '<p class="sub" style="margin-top:8px">' + baralho.length +
+      " título(s) no baralho de agora.</p>";
+  }
+  function abrirMatch() {
+    garantirRecomendados(false);
+    abrirFolha(folhaMatchHTML());
+    ligarDeslizeMatch();
+  }
+  function ligarDeslizeMatch() {
+    var cartao = el("match-cartao");
+    if (!cartao || !cartao.addEventListener) return;
+    var inicioX = null;
+    cartao.addEventListener("touchstart", function (ev) {
+      inicioX = ev.touches && ev.touches[0]
+        ? ev.touches[0].clientX : null;
+    });
+    cartao.addEventListener("touchend", function (ev) {
+      if (inicioX === null || !matchAtualId) return;
+      var fimX = ev.changedTouches && ev.changedTouches[0]
+        ? ev.changedTouches[0].clientX : inicioX;
+      var delta = fimX - inicioX;
+      inicioX = null;
+      if (delta > 60) acao("match-curtir", { dataset: { id: matchAtualId } });
+      else if (delta < -60) acao("match-pular", { dataset: { id: matchAtualId } });
+    });
+  }
+
+  /* ----- listas compartilhadas (0.0.127) ----- */
+  function membrosDaLista(listId) {
+    return REMOTE.membrosCompartilhados.filter(function (m) {
+      return m.list_id === listId;
+    }).map(function (m) { return m.user_id; });
+  }
+  function itensDaLista(listId) {
+    return REMOTE.itensCompartilhados.filter(function (item) {
+      return item.list_id === listId;
+    });
+  }
+  function listasCompartilhadasHTML() {
+    var html = '<h2 class="secao">Listas compartilhadas</h2>';
+    if (!online()) {
+      return html + '<div class="vazio"><strong>Lista a dois, com login</strong>' +
+        "Entre com Google, tenha um amigo mútuo e criem uma lista " +
+        "juntos: os dois adicionam e removem títulos.</div>";
+    }
+    var mutuos = amigosMutuosIds();
+    html += '<div class="aviso"><strong>Nova lista compartilhada</strong>' +
+      '<label class="campo" for="lista-nome">Nome da lista</label>' +
+      '<input type="text" id="lista-nome" maxlength="60" ' +
+      'placeholder="Ex.: Filmes para o fim de semana">' +
+      '<label class="campo" for="lista-amigo">Convidar amigo mútuo</label>' +
+      '<select id="lista-amigo">' +
+      (mutuos.length
+        ? mutuos.map(function (id) {
+            return '<option value="' + esc(id) + '">' +
+              esc(nomePessoa(id)) + "</option>";
+          }).join("")
+        : '<option value="">Nenhum amigo mútuo ainda</option>') +
+      "</select>" +
+      '<div id="erro-lista-compartilhada"></div>' +
+      '<div class="linha-botoes"><button type="button" class="botao" ' +
+      'data-acao="lista-criar">Criar lista</button></div></div>';
+    if (REMOTE.listasCompartilhadasErro &&
+        !REMOTE.listasCompartilhadas.length) {
+      html += '<div class="aviso">As listas compartilhadas ainda não ' +
+        "carregaram: " + esc(REMOTE.listasCompartilhadasErro) + "</div>";
+    }
+    if (!REMOTE.listasCompartilhadas.length) {
+      return html + '<div class="vazio"><strong>Nenhuma lista compartilhada ainda</strong>' +
+        "Crie a primeira aqui em cima com um amigo mútuo.</div>";
+    }
+    return html + REMOTE.listasCompartilhadas.map(function (lista) {
+      var membros = membrosDaLista(lista.id);
+      var itens = itensDaLista(lista.id);
+      var souDono = lista.owner_id === meuId();
+      var convidaveis = mutuos.filter(function (id) {
+        return membros.indexOf(id) < 0;
+      });
+      return '<article class="cartao"><div class="info">' +
+        '<p class="titulo">' + esc(lista.name || "Lista") + "</p>" +
+        '<p class="meta">Com: ' + esc(membros.map(function (id) {
+          return id === meuId() ? "você" : nomePessoa(id);
+        }).join(", ") || "você") + " · " + itens.length + " título(s)</p>" +
+        (itens.length
+          ? itens.map(function (item) {
+              var titulo = tituloPorId(item.title_id);
+              return '<p style="margin-top:8px"><button type="button" ' +
+                'class="titulo-botao" data-acao="abrir-detalhe" data-id="' +
+                esc(item.title_id) + '">' +
+                esc(titulo ? nomePrincipal(titulo)
+                           : "Título do catálogo real") +
+                '</button> <button type="button" class="botao secundario" ' +
+                'data-acao="lista-remover-item" data-id="' + esc(lista.id) +
+                '" data-valor="' + esc(item.title_id) +
+                '">Remover</button></p>';
+            }).join("")
+          : '<p class="meta">Lista vazia: adicione um título do seu ' +
+            "“quero assistir” aqui embaixo.</p>") +
+        '<label class="campo" for="lista-item-' + esc(lista.id) + '">' +
+        "Adicionar do meu “quero assistir”</label>" +
+        '<select id="lista-item-' + esc(lista.id) + '">' +
+        (S.listas.quero.length
+          ? S.listas.quero.map(function (id) {
+              var titulo = tituloPorId(id);
+              return '<option value="' + esc(id) + '">' +
+                esc(titulo ? nomePrincipal(titulo) : id) + "</option>";
+            }).join("")
+          : '<option value="">Seu “quero assistir” está vazio</option>') +
+        "</select>" +
+        '<div class="linha-botoes"><button type="button" class="botao" ' +
+        'data-acao="lista-adicionar-item" data-id="' + esc(lista.id) +
+        '">Adicionar à lista</button></div>' +
+        (souDono && convidaveis.length
+          ? '<label class="campo" for="lista-convidar-' + esc(lista.id) +
+            '">Convidar outro amigo mútuo</label>' +
+            '<select id="lista-convidar-' + esc(lista.id) + '">' +
+            convidaveis.map(function (id) {
+              return '<option value="' + esc(id) + '">' +
+                esc(nomePessoa(id)) + "</option>";
+            }).join("") + "</select>" +
+            '<div class="linha-botoes"><button type="button" ' +
+            'class="botao secundario" data-acao="lista-convidar" data-id="' +
+            esc(lista.id) + '">Convidar</button></div>'
+          : "") +
+        "</div></article>";
+    }).join("");
+  }
+  function criarListaCompartilhada() {
+    var nome = el("lista-nome") ? el("lista-nome").value.trim() : "";
+    var amigoId = el("lista-amigo") ? el("lista-amigo").value : "";
+    if (!nome) {
+      erroNaFolha("erro-lista-compartilhada", "Dê um nome para a lista.");
+      return;
+    }
+    if (!amigoId || amigosMutuosIds().indexOf(amigoId) < 0) {
+      erroNaFolha("erro-lista-compartilhada",
+        "Escolha um amigo mútuo para convidar.");
+      return;
+    }
+    api("shared_lists", {
+      method: "POST", prefer: "return=representation",
+      body: { owner_id: meuId(), name: nome.slice(0, 60) }
+    }).then(function (linhas) {
+      var lista = linhas && linhas[0];
+      if (!lista) throw new Error("lista_nao_criada");
+      return api("shared_list_members", {
+        method: "POST",
+        body: [{ list_id: lista.id, user_id: meuId() },
+               { list_id: lista.id, user_id: amigoId }]
+      });
+    }).then(function () {
+      recado("Lista compartilhada criada!");
+      return carregarRemoto();
+    }).then(atualizarTelaAposSync)
+      .catch(function (e) {
+        erroNaFolha("erro-lista-compartilhada", SY.mensagemErroSync(e));
+      });
+  }
+
+  /* ----- importar CSV (0.0.127) ----- */
+  function importarCSVArquivo(arquivo) {
+    if (!arquivo || typeof FileReader === "undefined") return;
+    var leitor = new FileReader();
+    leitor.onload = function () {
+      var itens = L.parsearCSVImportacao(String(leitor.result || ""));
+      var caixa = el("importar-resultado");
+      if (!itens.length) {
+        if (caixa) caixa.innerHTML = '<p class="erro" role="alert">' +
+          "Não achei títulos nesse CSV. Confira se é a exportação do " +
+          "Letterboxd ou do Trakt, com coluna de nome do título.</p>";
+        return;
+      }
+      if (caixa) caixa.innerHTML = '<p class="meta">Procurando ' +
+        itens.length + " título(s) no catálogo real…</p>";
+      var achados = 0, naoAchados = [];
+      var fila = itens.slice();
+      function proximo() {
+        var item = fila.shift();
+        if (!item) {
+          salvar(); agendarSubida(); desenhar();
+          var caixaFinal = el("importar-resultado");
+          if (caixaFinal) {
+            caixaFinal.innerHTML = '<p class="meta"><strong>' + achados +
+              " título(s) importado(s).</strong>" +
+              (naoAchados.length
+                ? " Não encontrados: " + esc(naoAchados.join(", ")) + "."
+                : "") + "</p>";
+          }
+          recado(achados + " título(s) importado(s)!");
+          return Promise.resolve();
+        }
+        var faixa = L.normalizarFaixaEtaria(S.perfil.faixaEtaria);
+        return buscarCatalogo({ tipo: "busca", termo: item.titulo,
+          idade: faixa && faixa !== "18" ? faixa : "" })
+          .then(function (dados) {
+            var resultados = T.sanearLista(dados.titulos);
+            registrarTitulos(resultados);
+            var casado = L.casarImportado(item, resultados);
+            if (!casado) { naoAchados.push(item.titulo); return; }
+            achados++;
+            if (item.estrelas) {
+              S.listas.assistidos[casado.id] = {
+                estrelas: item.estrelas, comentario: "",
+                ondeAssistiu: "",
+                atualizadoEm: new Date().toISOString()
+              };
+              var idx = S.listas.quero.indexOf(casado.id);
+              if (idx >= 0) S.listas.quero.splice(idx, 1);
+            } else if (!S.listas.assistidos[casado.id] &&
+                       S.listas.quero.indexOf(casado.id) < 0) {
+              S.listas.quero.push(casado.id);
+            }
+          }).catch(function () { naoAchados.push(item.titulo); })
+          .then(proximo);
+      }
+      proximo();
+    };
+    leitor.readAsText(arquivo);
+  }
+
   function renderSessoes() {
     var html = "<h1 class=\"secao\">Sessões com amigos</h1>" +
-      amigosEntradaHTML() + bannerSyncHTML() + renderSocialReal();
+      amigosEntradaHTML() + bannerSyncHTML() +
+      listasCompartilhadasHTML() + renderSocialReal();
     if (!online()) {
       html += '<div class="vazio"><strong>Nenhuma sessão por aqui ainda</strong>' +
         "Entre com Google, adicione amigos e combine a primeira " +
@@ -2723,6 +3354,177 @@
       'data-acao="sincronizar-agora">Atualizar agora</button></div></div>';
   }
 
+  function estatisticasHTML() {
+    var stats = L.estatisticas(S.listas.assistidos, todosTitulos());
+    var html = '<h2 class="secao">Suas estatísticas</h2>' +
+      '<div class="aviso">' +
+      "<strong>" + stats.total + "</strong> título(s) assistido(s) no total · " +
+      "<strong>" + stats.noMes + "</strong> neste mês" +
+      (stats.notaMedia
+        ? " · nota média <strong>" +
+          String(stats.notaMedia).replace(".", ",") + "★</strong>"
+        : "") +
+      (stats.generoFavorito
+        ? "<br>Gênero que você mais assiste: <strong>" +
+          esc(stats.generoFavorito) + "</strong>"
+        : "") +
+      "</div>";
+    return html + desafioHTML() + importarHTML();
+  }
+  function desafioHTML() {
+    var d = L.progressoDesafio(S.desafioInicio, S.listas.assistidos,
+      todosTitulos(), dataISO(0));
+    if (!d.ativo) {
+      return '<h2 class="secao">Desafio 30 filmes em 30 dias</h2>' +
+        '<div class="aviso">Um filme por dia durante um mês. ' +
+        "O progresso conta os filmes que você marcar como “Já assisti” " +
+        "a partir do início." +
+        '<div class="linha-botoes"><button type="button" class="botao" ' +
+        'data-acao="desafio-comecar">Começar o desafio</button></div></div>';
+    }
+    return '<h2 class="secao">Desafio 30 filmes em 30 dias</h2>' +
+      '<div class="aviso"><strong>' + d.feitos + " de 30 filmes</strong> · " +
+      "dia " + d.diaAtual + " de 30" +
+      (d.concluido ? " · <strong>Desafio concluído! 🎉</strong>"
+        : d.encerrado ? " · prazo encerrado — pode recomeçar quando quiser"
+        : " · faltam " + d.faltam + " filme(s)") +
+      '<div class="barra-desafio" role="progressbar" aria-valuenow="' +
+      d.feitos + '" aria-valuemin="0" aria-valuemax="30">' +
+      '<span style="width:' + Math.min(100, d.feitos / 30 * 100) +
+      '%"></span></div>' +
+      (d.selos.length
+        ? '<p style="margin-top:8px">' + d.selos.map(function (selo) {
+            return '<span class="selo ativo">' + esc(selo) + "</span>";
+          }).join("") + "</p>"
+        : '<p class="sub">Primeiro selo aos 1 filme; depois 10, 20 e 30.</p>') +
+      '<div class="linha-botoes"><button type="button" ' +
+      'class="botao secundario" data-acao="desafio-comecar">' +
+      "Recomeçar do zero</button></div></div>";
+  }
+  function importarHTML() {
+    return '<h2 class="secao">Importar listas</h2>' +
+      '<div class="aviso">Traga sua lista do <strong>Letterboxd</strong> ' +
+      "ou do <strong>Trakt</strong> em CSV. O app procura cada título " +
+      "pelo nome e ano no catálogo real e adiciona em “Quero assistir” " +
+      "(com nota no CSV, entra em “Já assisti”). Título não encontrado " +
+      "é avisado, nunca inventado." +
+      '<label class="campo" for="importar-csv">Arquivo CSV</label>' +
+      '<input type="file" id="importar-csv" accept=".csv,text/csv">' +
+      '<div id="importar-resultado"></div></div>';
+  }
+  function novidadesHTML() {
+    var itens = [];
+    var matches = matchesAtuais();
+    var novos = matches.filter(function (m) {
+      return (S.matchesConhecidos || []).indexOf(m.chave) < 0;
+    });
+    if (novos.length) {
+      itens.push("<strong>" + novos.length + " match(es) novo(s)!</strong> " +
+        "Você e um amigo querem assistir ao mesmo título.");
+    }
+    if (online()) {
+      var dados = dadosAmizades();
+      if (dados.solicitacoes.length) {
+        itens.push("<strong>" + dados.solicitacoes.length +
+          " solicitação(ões) de amizade</strong> esperando no Perfil.");
+      }
+      var naoLidas = REMOTE.indicacoes.filter(function (i) {
+        return i.paraId === meuId() && !i.lida;
+      }).length;
+      if (naoLidas) {
+        itens.push("<strong>" + naoLidas +
+          " indicação(ões) nova(s)</strong> de amigos, na aba Sessões.");
+      }
+    }
+    if (!itens.length) return "";
+    return '<div class="aviso banner-sync"><strong>Novidades para você</strong>' +
+      itens.map(function (item) {
+        return '<p style="margin-top:6px">' + item + "</p>";
+      }).join("") +
+      '<p class="sub" style="margin-top:8px">Avisos aparecem ao abrir o ' +
+      "app. Notificação com o app fechado (push) ainda não existe nesta " +
+      "versão — nada é fingido.</p>" +
+      '<div class="linha-botoes">' +
+      (novos.length
+        ? '<button type="button" class="botao" data-acao="match-abrir">' +
+          "Ver matches</button>"
+        : "") +
+      '<button type="button" class="botao secundario" ' +
+      'data-acao="novidades-fechar">Entendi</button></div></div>';
+  }
+
+  /* ----- avisos push (0.0.127) -----
+     Permissão Android 13+ pela ponte nativa; token FCM vem
+     do serviço de push quando o Firebase estiver configurado
+     (android/firebase/). Sem token, o estado é honesto:
+     "aguardando configuração", nunca fingindo push. Token
+     sincroniza em push_tokens (schema-v13) só com login. */
+  function tokenPushAparelho() {
+    try {
+      if (window.AndroidBridge && window.AndroidBridge.getPushToken) {
+        return String(window.AndroidBridge.getPushToken() || "")
+          .slice(0, 500);
+      }
+    } catch (e) { /* ponte ausente na versão web */ }
+    return S.pushToken || "";
+  }
+  function sincronizarTokenPush() {
+    var token = tokenPushAparelho();
+    if (token) { S.pushToken = token; salvar(); }
+    if (!online() || !token) return Promise.resolve(false);
+    return api("push_tokens?on_conflict=user_id,token", {
+      method: "POST",
+      prefer: "resolution=merge-duplicates,return=minimal",
+      body: { user_id: meuId(), token: token, platform: "android",
+              enabled: !!S.avisosAtivos,
+              updated_at: new Date().toISOString() }
+    }).then(function () { return true; })
+      .catch(function () { return false; });
+  }
+  window.bfPushPermission = function (concedida) {
+    if (concedida) {
+      S.avisosAtivos = true;
+      salvar();
+      sincronizarTokenPush();
+      recado(tokenPushAparelho()
+        ? "Avisos ativados neste aparelho!"
+        : "Permissão concedida. O push fica pronto assim que o " +
+          "Firebase for configurado; por enquanto, avisos ao abrir.");
+    } else {
+      S.avisosAtivos = false;
+      salvar();
+      recado("Sem permissão de notificação. Os avisos continuam " +
+        "aparecendo ao abrir o app.");
+    }
+    if (abaAtual === "perfil") desenhar();
+  };
+  function avisosHTML() {
+    var token = tokenPushAparelho();
+    var permitido = true;
+    try {
+      if (window.AndroidBridge &&
+          window.AndroidBridge.notificationsAllowed) {
+        permitido = !!window.AndroidBridge.notificationsAllowed();
+      }
+    } catch (e) { permitido = true; }
+    var estado = !S.avisosAtivos
+      ? "Desligados. Você continua vendo as novidades ao abrir o app."
+      : token
+        ? "Ligados neste aparelho" +
+          (online() ? " e sincronizados com a sua conta." :
+            ". Entre com Google para sincronizar o aparelho.")
+        : "Permissão " + (permitido ? "concedida" : "pendente") +
+          ", aguardando a configuração do Firebase para o push " +
+          "chegar com o app fechado. Nada é fingido: por enquanto, " +
+          "avisos ao abrir.";
+    return '<h2 class="secao">Avisos e notificações</h2>' +
+      '<div class="interruptor"><div><strong>Notificações push</strong>' +
+      '<p class="sub">' + esc(estado) + "</p></div>" +
+      '<button type="button" class="' + (S.avisosAtivos ? "ligado" : "") +
+      '" data-acao="alternar-avisos" role="switch" aria-checked="' +
+      S.avisosAtivos + '" aria-label="Notificações push"></button></div>';
+  }
+
   function renderPerfil() {
     var p = S.perfil;
     function selosDe(valores, rotulos) {
@@ -2738,8 +3540,8 @@
 
     var html = "<h1 class=\"secao\">Seu perfil</h1>" +
       '<p class="sub">' + (online()
-        ? "Conta sincronizada · versão 0.0.100 · gosto e listas no servidor e neste aparelho."
-        : "Visitante neste aparelho · versão 0.0.100 · tudo salvo só aqui.") +
+        ? "Conta sincronizada · versão 0.0.127 · gosto e listas no servidor e neste aparelho."
+        : "Visitante neste aparelho · versão 0.0.127 · tudo salvo só aqui.") +
       "</p>" +
       syncPerfilHTML() +
       amizadesPerfilHTML() +
@@ -2751,9 +3553,13 @@
       selosDe(L.normalizarCompanhias(p.companhia), L.COMPANHIAS) + "</p>" +
       '<p class="meta" style="margin-top:9px">Restrições</p><p>' +
       selosDe(p.restricoes, L.RESTRICOES) + "</p>" +
+      '<p class="meta" style="margin-top:9px">Sua idade (classificação indicativa)</p><p>' +
+      '<span class="selo">' + esc(L.rotuloFaixaEtaria(p.faixaEtaria)) +
+      "</span></p>" +
       '<div class="linha-botoes"><button type="button" class="botao" ' +
       'data-acao="editar-gosto">Editar meu gosto</button></div>';
 
+    html += estatisticasHTML() + continuarAssistindoHTML();
     var contagens = {
       quero: S.listas.quero.length,
       assistidos: Object.keys(S.listas.assistidos).length,
@@ -2768,6 +3574,7 @@
           par[1] + " (" + contagens[par[0]] + ")</button>";
       }).join("") + "</div>" + listaPerfilHTML();
 
+    html += avisosHTML();
     html += '<h2 class="secao">Privacidade</h2>' +
       '<div class="interruptor"><div><strong>Perfil invisível</strong>' +
       '<p class="sub">Ligado, seu perfil some das buscas e ninguém vê ' +
@@ -2801,7 +3608,7 @@
       "Os nomes aparecem no original, como o filme ou a série é " +
       "conhecido; o nome em português fica no detalhe. " +
       "Sem internet, o app avisa e não inventa título nenhum.</p>" +
-      '<p class="sub" style="margin-top:10px">Bora de Filme 0.0.100 · ' +
+      '<p class="sub" style="margin-top:10px">Bora de Filme 0.0.127 · ' +
       "login só com Google · sem nada de exemplo.</p>";
     return html;
   }
@@ -3170,6 +3977,36 @@
         }).join("") + "</div>";
   }
 
+  function progressoDetalheHTML(titulo) {
+    if (!titulo || titulo.tipo !== "serie") return "";
+    var prog = (S.listas.progresso || {})[titulo.id];
+    return '<h3 class="secao">Continuar assistindo</h3>' +
+      '<p class="sub">' + (prog
+        ? "Você parou em: <b>" + esc(L.rotuloProgresso(prog)) + "</b>."
+        : "Marque onde você parou nesta série.") + "</p>" +
+      '<div class="grade-filtros">' +
+      '<div><label class="campo" for="prog-temporada">Temporada</label>' +
+      '<input type="number" id="prog-temporada" min="1" max="99" ' +
+      'inputmode="numeric" value="' + (prog ? prog.temporada : 1) + '"></div>' +
+      '<div><label class="campo" for="prog-episodio">Episódio</label>' +
+      '<input type="number" id="prog-episodio" min="1" max="9999" ' +
+      'inputmode="numeric" value="' + (prog ? prog.episodio : 1) + '"></div>' +
+      "</div>" +
+      '<div id="erro-progresso"></div>' +
+      '<div class="linha-botoes">' +
+      '<button type="button" class="botao" data-acao="progresso-salvar" ' +
+      'data-id="' + esc(titulo.id) + '">Salvar onde parei</button>' +
+      (prog
+        ? '<button type="button" class="botao secundario" ' +
+          'data-acao="progresso-proximo" data-id="' + esc(titulo.id) +
+          '">Assisti o próximo</button>' +
+          '<button type="button" class="botao secundario" ' +
+          'data-acao="progresso-remover" data-id="' + esc(titulo.id) +
+          '">Remover</button>'
+        : "") +
+      "</div>";
+  }
+
   function abrirDetalhe(id, preservar) {
     var titulo = tituloPorId(id);
     if (!titulo && T && T.analisarId(id)) {
@@ -3219,6 +4056,11 @@
       ? " (" + (comentarios.lista.length >= 100
           ? "100+" : comentarios.lista.length) + ")" : "";
     var painelSinopse =
+      (titulo.trailer
+        ? '<div class="linha-botoes"><button type="button" class="botao" ' +
+          'data-acao="trailer-abrir" data-id="' + esc(titulo.trailer) +
+          '">▶ Assistir ao trailer</button></div>'
+        : "") +
       '<p style="margin-top:12px">' +
       esc(titulo.sinopse || "Sinopse ainda não disponível na fonte.") +
       "</p>" +
@@ -3226,6 +4068,15 @@
         ? '<p class="sub" style="margin-top:8px">Dados do TMDB; ' +
           "onde assistir via JustWatch. Confira na plataforma.</p>"
         : "") +
+      (titulo.plataformasExtras && titulo.plataformasExtras.length
+        ? '<p class="onde">Para alugar ou comprar: ' +
+          titulo.plataformasExtras.map(function (plat) {
+            return "<b>" + esc(plat) + "</b>";
+          }).join(" · ") +
+          " — o preço é conferido na plataforma; a fonte de dados " +
+          "não informa preço, então não mostramos valor inventado.</p>"
+        : "") +
+      progressoDetalheHTML(titulo) +
       '<div class="linha-botoes">' +
       '<button type="button" class="botao' + (quer ? " secundario" : "") +
       '" data-acao="quero" data-id="' + id + '">' +
@@ -3587,9 +4438,11 @@
     else if (nome === "chip") {
       var grupo = alvo.dataset.grupo;
       if (!rascunhoPerfil) return;
-      if (["generos", "plataformas", "companhia", "restricoes"]
-          .indexOf(grupo) < 0) return;
-      if (grupo === "companhia") {
+      if (["generos", "plataformas", "companhia", "restricoes",
+           "faixaEtaria"].indexOf(grupo) < 0) return;
+      if (grupo === "faixaEtaria") {
+        rascunhoPerfil.faixaEtaria = L.normalizarFaixaEtaria(valor);
+      } else if (grupo === "companhia") {
         rascunhoPerfil.companhia =
           L.normalizarCompanhias(rascunhoPerfil.companhia);
         alternarNaLista(rascunhoPerfil.companhia, valor);
@@ -3613,6 +4466,8 @@
       S.perfil.plataformas = rascunhoPerfil.plataformas.slice();
       S.perfil.companhia = rascunhoPerfil.companhia.slice();
       S.perfil.restricoes = rascunhoPerfil.restricoes.slice();
+      S.perfil.faixaEtaria =
+        L.normalizarFaixaEtaria(rascunhoPerfil.faixaEtaria);
       S.comecoFeito = true;
       S.perfilAtualizadoEm = new Date().toISOString();
       salvar();
@@ -3681,6 +4536,7 @@
       };
       var indiceQuero = S.listas.quero.indexOf(id);
       if (indiceQuero >= 0) S.listas.quero.splice(indiceQuero, 1);
+      if (S.listas.progresso) delete S.listas.progresso[id];
       salvar();
       agendarSubida();
       fecharFolha();
@@ -3865,7 +4721,7 @@
     }
     else if (nome === "limpar-filtros") {
       filtros = { busca: "", tipo: "", genero: "", ano: "", duracao: "",
-                  plataforma: "", notaMinima: "", humor: "" };
+                  plataforma: "", notaMinima: "", humor: "", tempo: "" };
       desenhar();
     }
     else if (nome === "catalogo-tentar") {
@@ -4002,6 +4858,176 @@
     }
     else if (nome === "wa-salvar-numero") salvarMeuWhatsApp();
     else if (nome === "wa-remover-numero") removerMeuWhatsApp();
+    else if (nome === "tempo") {
+      S.tempo = L.normalizarTempo(valor);
+      salvar();
+      desenhar();
+    }
+    else if (nome === "saiu-fechar") {
+      S.saiuPendentes = [];
+      salvar();
+      desenhar();
+    }
+    else if (nome === "novidades-fechar") {
+      S.matchesConhecidos = matchesAtuais().map(function (m) {
+        return m.chave;
+      });
+      salvar();
+      desenhar();
+    }
+    else if (nome === "roleta-abrir") abrirRoleta();
+    else if (nome === "roleta-girar") girarRoleta();
+    else if (nome === "match-abrir") {
+      S.matchesConhecidos = matchesAtuais().map(function (m) {
+        return m.chave;
+      });
+      salvar();
+      abrirMatch();
+    }
+    else if (nome === "match-curtir") {
+      if (S.listas.quero.indexOf(id) < 0) S.listas.quero.push(id);
+      salvar();
+      agendarSubida();
+      var novosMatches = matchesAtuais().filter(function (m) {
+        return m.id === id;
+      });
+      if (novosMatches.length) {
+        S.matchesConhecidos = matchesAtuais().map(function (m) {
+          return m.chave;
+        });
+        salvar();
+        recado("💘 Match com " + novosMatches[0].nome +
+          "! Vocês querem ver o mesmo título.");
+      } else {
+        recado("Curtido! Entrou no seu “quero assistir”.");
+      }
+      abrirFolha(folhaMatchHTML(), true);
+      ligarDeslizeMatch();
+      desenhar();
+    }
+    else if (nome === "match-pular") {
+      if ((S.matchPulados || []).indexOf(id) < 0) {
+        S.matchPulados.push(id);
+      }
+      salvar();
+      abrirFolha(folhaMatchHTML(), true);
+      ligarDeslizeMatch();
+    }
+    else if (nome === "trailer-abrir") {
+      var trailer = T ? T.trailerSeguro(id) : "";
+      if (trailer) abrirExterno(trailer);
+      else recado("Trailer não disponível para este título.");
+    }
+    else if (nome === "progresso-salvar") {
+      var prog = L.sanearProgresso({
+        temporada: el("prog-temporada") ? el("prog-temporada").value : "",
+        episodio: el("prog-episodio") ? el("prog-episodio").value : "",
+        atualizadoEm: new Date().toISOString()
+      });
+      if (!prog) {
+        erroNaFolha("erro-progresso",
+          "Confira a temporada e o episódio (números a partir de 1).");
+        return;
+      }
+      if (!S.listas.progresso) S.listas.progresso = {};
+      S.listas.progresso[id] = prog;
+      salvar();
+      agendarSubida();
+      desenhar();
+      if (detalheId === id) abrirDetalhe(id, true);
+      recado("Guardado: " + L.rotuloProgresso(prog) + ".");
+    }
+    else if (nome === "progresso-proximo") {
+      var atual = (S.listas.progresso || {})[id];
+      if (!atual) return;
+      S.listas.progresso[id] = {
+        temporada: atual.temporada,
+        episodio: atual.episodio + 1,
+        atualizadoEm: new Date().toISOString()
+      };
+      salvar();
+      agendarSubida();
+      desenhar();
+      if (detalheId === id) abrirDetalhe(id, true);
+      recado("Agora você está em: " +
+        L.rotuloProgresso(S.listas.progresso[id]) + ".");
+    }
+    else if (nome === "progresso-remover") {
+      if (S.listas.progresso) delete S.listas.progresso[id];
+      salvar();
+      agendarSubida();
+      desenhar();
+      if (detalheId === id) abrirDetalhe(id, true);
+      recado("Progresso removido.");
+    }
+    else if (nome === "alternar-avisos") {
+      if (S.avisosAtivos) {
+        S.avisosAtivos = false;
+        salvar();
+        sincronizarTokenPush();
+        desenhar();
+        recado("Avisos push desligados neste aparelho.");
+      } else if (window.AndroidBridge &&
+                 window.AndroidBridge.requestNotificationPermission) {
+        window.AndroidBridge.requestNotificationPermission();
+      } else {
+        /* Versão web sem ponte nativa: registra a escolha e
+           avisa a limitação, sem fingir push. */
+        S.avisosAtivos = true;
+        salvar();
+        sincronizarTokenPush();
+        desenhar();
+        recado("Avisos ligados aqui. Push com o app fechado " +
+          "depende da configuração do Firebase.");
+      }
+    }
+    else if (nome === "desafio-comecar") {
+      S.desafioInicio = dataISO(0);
+      salvar();
+      agendarSubida();
+      desenhar();
+      recado("Desafio começado! 30 filmes em 30 dias. 🎬");
+    }
+    else if (nome === "lista-criar") criarListaCompartilhada();
+    else if (nome === "lista-adicionar-item") {
+      var campoItem = el("lista-item-" + id);
+      var tituloItem = campoItem ? campoItem.value : "";
+      if (!tituloItem) {
+        recado("Adicione um título ao seu “quero assistir” primeiro.");
+        return;
+      }
+      api("shared_list_items", {
+        method: "POST",
+        body: { list_id: id, title_id: tituloItem, added_by: meuId() }
+      }).then(function () {
+        recado("Título adicionado à lista compartilhada!");
+        return carregarRemoto();
+      }).then(atualizarTelaAposSync)
+        .catch(function (e) { recado(SY.mensagemErroSync(e)); });
+    }
+    else if (nome === "lista-remover-item") {
+      api("shared_list_items?list_id=eq." + encodeURIComponent(id) +
+          "&title_id=eq." + encodeURIComponent(valor), {
+        method: "DELETE"
+      }).then(function () {
+        recado("Título removido da lista.");
+        return carregarRemoto();
+      }).then(atualizarTelaAposSync)
+        .catch(function (e) { recado(SY.mensagemErroSync(e)); });
+    }
+    else if (nome === "lista-convidar") {
+      var campoConvite = el("lista-convidar-" + id);
+      var convidado = campoConvite ? campoConvite.value : "";
+      if (!convidado) return;
+      api("shared_list_members", {
+        method: "POST",
+        body: { list_id: id, user_id: convidado }
+      }).then(function () {
+        recado("Amigo convidado para a lista!");
+        return carregarRemoto();
+      }).then(atualizarTelaAposSync)
+        .catch(function (e) { recado(SY.mensagemErroSync(e)); });
+    }
     else if (nome === "marcar-indicacoes-lidas") {
       api("recommendations?recipient_id=eq." + encodeURIComponent(meuId()) +
           "&read_at=is.null", {
@@ -4049,8 +5075,13 @@
     var mapa = {
       "f-tipo": "tipo", "f-genero": "genero", "f-ano": "ano",
       "f-duracao": "duracao", "f-plataforma": "plataforma",
-      "f-nota": "notaMinima", "f-humor": "humor"
+      "f-nota": "notaMinima", "f-humor": "humor", "f-tempo": "tempo"
     };
+    if (evento.target.id === "importar-csv") {
+      var arquivo = evento.target.files && evento.target.files[0];
+      if (arquivo) importarCSVArquivo(arquivo);
+      return;
+    }
     var campo = mapa[evento.target.id];
     if (campo) {
       filtros[campo] = evento.target.value;
@@ -4081,6 +5112,7 @@
     });
   }
   iniciarAuth();
+  verificarSaiu();
 
   // Superfície para os testes automatizados (não muda nada para quem usa).
   window.BFApp = {
@@ -4111,6 +5143,10 @@
     tituloPorId: tituloPorId,
     nomePrincipal: nomePrincipal,
     comentarios: function () { return comentarios; },
-    carregarComentarios: carregarComentarios
+    carregarComentarios: carregarComentarios,
+    verificarSaiu: verificarSaiu,
+    candidatosRoleta: candidatosRoleta,
+    matchesAtuais: matchesAtuais,
+    importarCSVArquivo: importarCSVArquivo
   };
 })();

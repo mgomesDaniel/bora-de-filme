@@ -107,6 +107,21 @@
     if (!isFinite(n) || n < min || n > max) return 0;
     return n;
   }
+  /* Trailer (0.0.127): só link do YouTube no formato
+     watch?v=..., vindo da função do servidor. Qualquer
+     outro endereço vira "" — nada de link estranho na tela. */
+  function trailerSeguro(url) {
+    var m = /^https:\/\/(?:www\.)?youtube\.com\/watch\?v=([A-Za-z0-9_-]{6,20})$/
+      .exec(String(url || "").trim());
+    return m ? "https://www.youtube.com/watch?v=" + m[1] : "";
+  }
+  /* Classificação indicativa BR (0.0.127): "L", "10".."18"
+     ou "" quando a fonte não conhece — nunca inventada. */
+  function classificacaoSegura(valor) {
+    var v = String(valor == null ? "" : valor).trim().toUpperCase();
+    if (v === "L" || v === "LIVRE") return "L";
+    return /^(10|12|14|16|18)$/.test(v) ? v : "";
+  }
   function capaSegura(url) {
     return typeof url === "string" &&
       /^https:\/\/image\.tmdb\.org\/t\/p\/[a-z0-9]+\/[A-Za-z0-9._-]+$/.test(url)
@@ -169,6 +184,8 @@
       estreia: /^\d{4}-\d{2}-\d{2}$/.test(bruto.estreia || "")
         ? bruto.estreia : "",
       disponivelEm: bruto.disponivelEm === "cinema" ? "cinema" : "",
+      trailer: trailerSeguro(bruto.trailer),
+      classificacao: classificacaoSegura(bruto.classificacao),
       fonte: "tmdb"
     };
   }
@@ -211,6 +228,8 @@
     generosDoHumor: generosDoHumor,
     idTitulo: idTitulo,
     analisarId: analisarId,
+    trailerSeguro: trailerSeguro,
+    classificacaoSegura: classificacaoSegura,
     sanearTitulo: sanearTitulo,
     sanearLista: sanearLista,
     rotuloEstreia: rotuloEstreia

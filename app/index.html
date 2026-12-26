@@ -278,6 +278,20 @@
     overflow-wrap:anywhere; max-height:66px; overflow:hidden}
   .spoiler-oculto .spoiler-aviso{display:block; margin-top:7px;
     font-size:13px; font-weight:800; color:var(--ouro)}
+  /* ---------- 0.0.127: roleta, match, desafio ---------- */
+  .roleta-caixa{background:var(--cartao); border:1px solid var(--linha);
+    border-radius:var(--raio); padding:26px 16px; text-align:center;
+    margin:14px 0}
+  .roleta-nome{font-size:24px; font-weight:800; overflow-wrap:anywhere}
+  .roleta-nome.girando{opacity:.65; filter:blur(.6px)}
+  .match-cartao{margin-top:14px; touch-action:pan-y}
+  .match-cartao .titulo{font-size:22px; font-weight:800}
+  .barra-desafio{height:12px; background:var(--cartao2);
+    border:1px solid var(--linha); border-radius:999px;
+    overflow:hidden; margin-top:10px}
+  .barra-desafio span{display:block; height:100%;
+    background:linear-gradient(90deg,var(--destaque),var(--destaque2))}
+  input[type="file"]{width:100%; margin-top:8px; color:var(--texto2)}
 </style>
 </head>
 <body>

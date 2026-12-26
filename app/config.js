@@ -20,5 +20,15 @@
 window.BORADEFILE_CONFIG = {
   SUPABASE_URL: "https://onrwlyfyrznbptqplwyu.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_Wfvk_BloYIf1gqI4RDFc3w_CKMm8_FR",
-  GOOGLE_ENABLED: true
+  GOOGLE_ENABLED: true,
+  /* Push (0.0.127): placeholders claros, SEM credencial
+     inventada. Quando o Firebase for configurado:
+     - google-services.json vai em android/google-services.json
+       (fora dos assets, lido no build do APK);
+     - a conta de serviço vai SÓ como segredo
+       FCM_SERVICE_ACCOUNT_JSON no Supabase;
+     - aqui entram apenas os dados públicos do app web, se
+       um dia houver push na versão web. */
+  PUSH_FIREBASE_CONFIG: null,
+  PUSH_VAPID_KEY: ""
 };
