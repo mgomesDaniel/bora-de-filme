@@ -1,6 +1,6 @@
 "use strict";
 /* ============================================================
-   Bora de Filme 0.0.129 — interface
+   Bora de Filme 0.0.130 — interface
    Login só com Google (visitante continua). Catálogo real
    via função "catalogo" no servidor (TMDB, sem chave no app):
    indicações dos streamings assinados, busca real e aba
@@ -2504,13 +2504,15 @@
   function renderEntrada() {
     el("entrada").innerHTML =
       '<div class="miolo">' +
-      '<div class="logo">Bora de <span class="play">Filme</span></div>' +
+      '<div class="logo"><img class="logo-icone" src="icone.png" alt="" ' +
+      'width="64" height="64"><span>Bora de ' +
+      '<span class="play">Filme</span></span></div>' +
       '<p class="chamada">Indicações pelo seu gosto, listas para não ' +
       "esquecer e sessão combinada com os amigos — cada um na sua casa.</p>" +
       botoesLoginHTML() +
       '<button type="button" class="botao largo" data-acao="entrar-visitante" ' +
       'style="margin-top:14px">Explorar como visitante</button>' +
-      '<div class="aviso"><strong>Versão 0.0.129, honesta:</strong> login ' +
+      '<div class="aviso"><strong>Versão 0.0.130, honesta:</strong> login ' +
       "só com Google, ou explore como visitante. O catálogo real " +
       "(capas, notas e onde assistir no Brasil, com o nome " +
       "pelo qual cada título é conhecido aqui) " +
@@ -3573,8 +3575,8 @@
 
     var html = "<h1 class=\"secao\">Seu perfil</h1>" +
       '<p class="sub">' + (online()
-        ? "Conta sincronizada · versão 0.0.129 · gosto e listas no servidor e neste aparelho."
-        : "Visitante neste aparelho · versão 0.0.129 · tudo salvo só aqui.") +
+        ? "Conta sincronizada · versão 0.0.130 · gosto e listas no servidor e neste aparelho."
+        : "Visitante neste aparelho · versão 0.0.130 · tudo salvo só aqui.") +
       "</p>" +
       syncPerfilHTML() +
       amizadesPerfilHTML() +
@@ -3641,7 +3643,9 @@
       "Os nomes aparecem no original, como o filme ou a série é " +
       "conhecido; o nome em português fica no detalhe. " +
       "Sem internet, o app avisa e não inventa título nenhum.</p>" +
-      '<p class="sub" style="margin-top:10px">Bora de Filme 0.0.129 · ' +
+      '<p class="sub sobre-versao"><img class="logo-icone pequeno" ' +
+      'src="icone.png" alt="" width="28" height="28">' +
+      "<span>Bora de Filme 0.0.130 · " +
       "login só com Google · sem nada de exemplo.</p>";
     return html;
   }

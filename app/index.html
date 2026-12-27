@@ -35,7 +35,11 @@
   /* ---------- topo ---------- */
   #topo{position:sticky; top:0; z-index:20; background:rgba(7,11,26,.94);
     border-bottom:1px solid var(--linha); padding:14px 16px 10px}
-  .logo{font-size:24px; font-weight:800; letter-spacing:.2px}
+  .logo{font-size:24px; font-weight:800; letter-spacing:.2px;
+    display:flex; align-items:center; gap:10px}
+  .logo-icone{width:38px; height:38px; border-radius:10px; flex:none}
+  .logo-icone.pequeno{width:28px; height:28px; border-radius:7px}
+  .sobre-versao{display:flex; align-items:center; gap:8px; margin-top:10px}
   .logo .play{color:var(--destaque)}
   .logo small{display:block; font-size:13px; font-weight:500; color:var(--texto2);
     margin-top:2px}
@@ -159,6 +163,7 @@
   .tela-cheia.aberta{display:block}
   .tela-cheia .miolo{max-width:520px; margin:0 auto}
   .tela-cheia .logo{font-size:38px; margin-top:26px}
+  .tela-cheia .logo-icone{width:64px; height:64px; border-radius:16px}
   .tela-cheia .chamada{font-size:19px; color:var(--texto2); margin:12px 0 22px}
   .conta-botao{width:100%; display:flex; align-items:center; gap:12px;
     background:#fff; color:#1A1A2E; border:0; border-radius:14px;
@@ -297,8 +302,9 @@
 <body>
 
 <header id="topo">
-  <div class="logo">Bora de <span class="play">Filme</span>
-    <small>O que assistir hoje, sem rolar catálogo por meia hora.</small>
+  <div class="logo"><img class="logo-icone" src="icone.png" alt=""
+      width="38" height="38"><span>Bora de <span class="play">Filme</span>
+    <small>O que assistir hoje, sem rolar catálogo por meia hora.</small></span>
   </div>
 </header>
 
